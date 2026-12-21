@@ -5,3 +5,9 @@ coverage/
 .DS_Store
 *.log
 .env*
+
+.venv/
+__pycache__/
+.ruff_cache/
+.uv-tools/
+.venv-backup.*/

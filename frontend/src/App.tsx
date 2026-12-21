@@ -1,513 +1,330 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import {
-  ShieldCheck,
-  ShieldAlert,
-  Award,
-  FileText,
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  Users,
-  Compass,
-  HelpCircle,
-  Clock,
-  RefreshCw,
+  Aperture,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  CalendarDays,
+  ClipboardList,
+  GraduationCap,
+  LayoutGrid,
   LogOut,
-  ChevronRight,
-  Check,
-  Download,
-  Sun,
-  Moon,
+  MessagesSquare,
+  PanelTop,
+  Users,
+  Eye,
+  EyeOff,
+  CheckCheck,
 } from "lucide-react";
-import { Exam, Submission } from "./types";
-import Dashboard from "./components/Dashboard";
-import ExamTaker from "./components/ExamTaker";
-import LogsReview from "./components/LogsReview";
-import { exportCertificateToPDF } from "./utils/pdfExport";
-import { exportDiagnosticReportPDF } from "./utils/diagnosticReport";
-import { Auth } from "./components/Auth";
-import { User } from "./types";
-import NotificationsPopover from "./components/NotificationsPopover";
-
-export default function App() {
-  const [user, setUser] = useState<User | null>(() => {
-    const token = localStorage.getItem("iris_token");
-    const storedUser = localStorage.getItem("iris_user");
-    if (token && storedUser) {
-      try {
-        const parsed = JSON.parse(storedUser);
-        return {
-          id: parsed.id,
-          app_metadata: {},
-          user_metadata: {
-            role: parsed.role,
-            full_name: parsed.name || (parsed.role === "teacher" ? "Faculty Teacher" : "Student Candidate"),
-          },
-          aud: "authenticated",
-          created_at: new Date().toISOString(),
-          email: parsed.email,
-          role: "authenticated",
-        };
-      } catch (e) {
-        localStorage.removeItem("iris_token");
-        localStorage.removeItem("iris_user");
-      }
-    }
-    return null;
-  });
-
-  const userRole: "student" | "teacher" =
-    user?.user_metadata?.role === "teacher" ? "teacher" : "student";
-  const [page, setPage] = useState<
-    "portal" | "taking" | "submitted" | "teacher-logs"
-  >("portal");
-  const [exams, setExams] = useState<Exam[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-
-  // Theme state & synchronization
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    return (localStorage.getItem("theme") as "light" | "dark") || "light";
-  });
-
-  useEffect(() => {
-    localStorage.setItem("theme", theme);
-    if (theme === "dark") {
-      document.documentElement.classList.add("dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-    }
-  }, [theme]);
-
-  // Transition context variables
-  const [selectedExam, setSelectedExam] = useState<Exam | null>(null);
-  const [candidateName, setCandidateName] = useState<string>("");
-  const [candidateEmail, setCandidateEmail] = useState<string>("");
-  const [completedSubmissionId, setCompletedSubmissionId] = useState<
-    string | null
-  >(null);
-
-  // Global Context for Authentic Student Filtering
-  const [classes, setClasses] = useState<any[]>([]);
-  const [studentContext, setStudentContext] = useState<{ depts: string[]; years: string[]; classes: string[] }>({ depts: [], years: [], classes: [] });
-
-  useEffect(() => {
-    fetch("/api/classes")
-      .then((r) => r.json())
-      .then((data) => {
-        setClasses(data);
-        if (userRole === "student" && user?.email) {
-          const enrolled = data.filter((c: any) => c.students?.some((s: any) => s.email === user.email));
-          const years = new Set<string>();
-          const depts = new Set<string>();
-          enrolled.forEach((c: any) => {
-            if (c.year) years.add(c.year);
-            if (c.department) depts.add(c.department);
-          });
-          setStudentContext({
-            classes: enrolled.map((c: any) => c.name),
-            years: Array.from(years),
-            depts: Array.from(depts)
-          });
-        }
-      })
-      .catch(console.error);
-  }, [user, userRole]);
-
-  // Synchronize dynamic schemas from active Express Server on mount
-  const syncDatabase = async () => {
-    try {
-      const examsRes = await fetch("/api/exams");
-      if (examsRes.ok) {
-        const examsData = await examsRes.json();
-        setExams(examsData);
-      }
-
-      const subsRes = await fetch("/api/submissions");
-      if (subsRes.ok) {
-        const subsData = await subsRes.json();
-        setSubmissions(subsData);
-      }
-    } catch (e) {
-      console.warn(
-        "API sync warn: Express server not fully initialized. Defaulting to preloaded memory schemas.",
-      );
-    }
-  };
-
-  useEffect(() => {
-    syncDatabase();
-  }, [page]);
-
-  const handleCreateExam = async (newExam: Exam) => {
-    // TeacherDesk already successfully posts the exam to /api/exams and returns the created exam.
-    // We just need to sync the global state here to reflect it.
-    await syncDatabase();
-  };
-
-  // Handle Safe Exam Browser deep link auto-routing
-  useEffect(() => {
-    if (user && exams.length > 0 && page === "portal") {
-      const params = new URLSearchParams(window.location.search);
-      const targetExamId = params.get("examId");
-      if (targetExamId) {
-        const targetExam = exams.find((e) => e.id === targetExamId);
-        if (targetExam) {
-          // Clear the URL parameter so returning to portal doesn't cause a loop
-          window.history.replaceState({}, document.title, window.location.pathname);
-          
-          handleSelectExamToTake(
-            targetExam,
-            user.user_metadata?.full_name || user.email?.split("@")[0] || "Student Candidate",
-            user.email || "student@university.edu"
-          );
-        }
-      }
-    }
-  }, [user, exams, page]);
-
-  const handleSelectExamToTake = (exam: Exam, name: string, email: string) => {
-    setSelectedExam(exam);
-    setCandidateName(name);
-    setCandidateEmail(email);
-    setPage("taking");
-  };
-
-  const handleExamSubmitted = async (submissionId: string) => {
-    setCompletedSubmissionId(submissionId);
-    setPage("submitted");
-    await syncDatabase();
-  };
-
-  const activeSubmission = submissions.find(
-    (s) => s.id === completedSubmissionId,
-  );
-
-  if (!user) {
-    return (
-      <Auth
-        onLogin={(authenticatedUser) => {
-          setUser(authenticatedUser);
-        }}
-      />
-    );
-  }
-
+import { api, User } from "./api";
+import { RadialGlowButton } from "./vendor/vengeance/RadialGlowButton";
+import GoogleLogin from "./GoogleLogin";
+import { LandingHero, WorkspaceGuide } from "./Landing";
+import "./experience.css";
+import { Catalog, Results } from "./Assessments";
+const Campus = lazy(() => import("./Campus"));
+const pages = {
+  Exams: LayoutGrid,
+  Interviews: MessagesSquare,
+  Results: CheckCheck,
+  Assignments: ClipboardList,
+  Library: BookOpen,
+  Calendar: CalendarDays,
+  Notices: PanelTop,
+  Classes: Users,
+  Attendance: GraduationCap,
+};
+type Page = keyof typeof pages;
+function Brand() {
   return (
-    <div className="min-h-screen relative overflow-hidden bg-gradient-to-br from-blue-50 via-slate-50 to-indigo-50 text-slate-800 selection:bg-indigo-150/75">
-      {/* Background soft pastel glowing glass blobs */}
-      <div className="absolute top-[10%] left-[8%] h-[340px] w-[340px] rounded-full bg-gradient-to-tr from-cyan-300/25 to-indigo-300/10 blur-[90px] animate-blob pointer-events-none" />
-      <div className="absolute bottom-[15%] right-[10%] h-[380px] w-[380px] rounded-full bg-gradient-to-br from-indigo-300/15 to-rose-300/15 blur-[100px] animate-blob-reverse pointer-events-none" />
-      <div className="absolute top-[50%] left-[45%] h-[280px] w-[280px] rounded-full bg-indigo-200/5 blur-[80px] pointer-events-none" />
-
-      {/* Primary header toolbar */}
-      <header className="glass-header sticky top-0 z-30 transition-all duration-300">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8.5 w-8.5 rounded-xl bg-gradient-to-br from-indigo-500 to-indigo-600 flex items-center justify-center shadow-md shadow-indigo-500/10 border border-indigo-400">
-              <ShieldCheck className="h-5 w-5 text-white" />
-            </div>
-            <div className="flex flex-col text-left">
-              <span className="text-base font-black text-slate-900 tracking-tight leading-tight">
-                Iris
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5 text-xs font-semibold text-slate-900">
-            {/* Authenticated Identity Pill */}
-            <div
-              className={`py-2 px-3.5 rounded-xl font-bold border flex items-center gap-2 shadow-xs ${
-                userRole === "teacher"
-                  ? "bg-fuchsia-50 border-fuchsia-200 text-fuchsia-800"
-                  : "bg-indigo-50 border-indigo-200 text-indigo-800"
-              }`}
-              title={`Authenticated as ${userRole === "teacher" ? "Faculty Teacher" : "Student Candidate"}`}
-            >
-              <span>{userRole === "teacher" ? "🏫 Faculty Desk" : "🎓 Student Portal"}</span>
-              <span className="text-[10px] opacity-60 font-semibold hidden md:inline">
-                ({user.user_metadata?.full_name || user.email})
-              </span>
-            </div>
-
-            {/* High-contrast Eye strain Dark / Light mode toggle switch */}
-            <button
-              onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-              className="bg-white hover:bg-slate-50 border border-slate-200 text-slate-850 p-2.5 rounded-xl transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
-              title={
-                theme === "light"
-                  ? "Enable reduced strain Dark Mode"
-                  : "Enable Light Glassmorphic mode"
+    <div className="brand">
+      <Aperture size={32} strokeWidth={2.25} />
+      Iris
+    </div>
+  );
+}
+function Auth({ done }: { done: (u: User) => void }) {
+  const [role, choose] = useState<User["role"]>("student"),
+    [create, signup] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [show, reveal] = useState(false);
+  return (
+    <main className="access">
+      <LandingHero brand={<Brand />} />
+      <section className="login">
+        <Brand />
+        <form
+          className="stack"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError("");
+            try {
+              const data = Object.fromEntries(new FormData(e.currentTarget));
+              const result = await api(
+                "auth/" + (create ? "register" : "login"),
+                { ...data, role },
+              );
+              if (result.pending) {
+                signup(false);
+                setError(
+                  "Registration received. Ask your administrator to approve your account before signing in.",
+                );
+                return;
               }
-            >
-              {theme === "light" ? (
-                <>
-                  <Moon className="h-4 w-4 text-slate-700" />
-                  <span className="hidden md:inline text-[11px] font-extrabold text-slate-700 tracking-wide uppercase">
-                    Dark Mode
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Sun className="h-4 w-4 text-amber-500 animate-[spin_8s_linear_infinite]" />
-                  <span className="hidden md:inline text-[11px] font-extrabold text-amber-500 tracking-wide uppercase">
-                    Light Mode
-                  </span>
-                </>
-              )}
-            </button>
-
-            <NotificationsPopover userRole={userRole} studentContext={studentContext} />
-
-            {/* User Session & Logout */}
-            <div className="flex items-center gap-2">
-              <span className="hidden lg:inline text-xs font-semibold text-slate-600 bg-white/70 px-2.5 py-1 rounded-lg border border-slate-200">
-                {user.email}
-              </span>
+              done(result.user);
+            } catch (e) {
+              setError(e.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <div>
+            <h1>{create ? "Create an account" : "Welcome back"}</h1>
+            <p>
+              {create
+                ? "Register as a student to get started."
+                : "Sign in to your Iris workspace."}
+            </p>
+          </div>
+          {!create && (
+            <div className="switch">
+              {(["student", "teacher"] as const).map((r) => (
+                <button
+                  type="button"
+                  key={r}
+                  aria-pressed={role === r}
+                  onClick={() => {
+                    choose(r);
+                    setError("");
+                  }}
+                >
+                  {r === "student" ? <GraduationCap /> : <BookOpen />}
+                  {r}
+                </button>
+              ))}
+            </div>
+          )}
+          {create && (
+            <label>
+              Full name
+              <input name="name" required maxLength={200} autoComplete="name" />
+            </label>
+          )}
+          <label>
+            Email address
+            <input
+              name="email"
+              type="email"
+              autoComplete="username"
+              placeholder="you@school.edu"
+              required
+            />
+          </label>
+          <label>
+            Password
+            <div className="password">
+              <input
+                type={show ? "text" : "password"}
+                name="password"
+                autoComplete={create ? "new-password" : "current-password"}
+                placeholder={
+                  create ? "At least 12 characters" : "Enter your password"
+                }
+                required
+                minLength={create ? 12 : 1}
+              />
               <button
-                onClick={() => {
-                  localStorage.removeItem("iris_token");
-                  localStorage.removeItem("iris_user");
-                  setUser(null);
-                  setPage("portal");
-                }}
-                className="bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 p-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center shadow-xs border border-slate-200 hover:border-rose-200"
-                title="Sign out of Iris"
+                type="button"
+                aria-label={show ? "Hide password" : "Show password"}
+                onClick={() => reveal(!show)}
               >
-                <LogOut className="h-4 w-4" />
+                {show ? <EyeOff /> : <Eye />}
               </button>
             </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Core page layouts distributor */}
-      <main className="max-w-7xl mx-auto px-6 py-8 relative z-10">
-        {page === "portal" && (
-          <Dashboard
-            userRole={userRole}
-            userEmail={user.email}
-            user={user}
-            studentContext={studentContext}
-            exams={exams}
-            onCreateExam={handleCreateExam}
-            onSelectExam={handleSelectExamToTake}
-            onViewLogs={() => setPage("teacher-logs")}
-          />
-        )}
-
-        {page === "taking" && selectedExam && (
-          <ExamTaker
-            exam={selectedExam}
-            candidateName={candidateName}
-            candidateEmail={candidateEmail}
-            onSubmitted={handleExamSubmitted}
-            onCancel={() => {
-              setSelectedExam(null);
-              setPage("portal");
+          </label>
+          {error && <div role="alert">{error}</div>}
+          <RadialGlowButton type="submit" className="primary" disabled={busy}>
+            {busy ? "Please wait…" : create ? "Create account" : "Sign in"}
+            <ArrowRight />
+          </RadialGlowButton>
+          {role === "student" ? (
+            <button
+              className="link"
+              type="button"
+              onClick={() => {
+                signup(!create);
+                setError("");
+              }}
+            >
+              {create
+                ? "Already registered? Sign in"
+                : "New to Iris? Create a student account"}
+            </button>
+          ) : (
+            <small>Teacher access is granted by your administrator.</small>
+          )}
+        </form>
+        {!create && (
+          <GoogleLogin
+            key={role}
+            role={role}
+            complete={(result) => {
+              if (result.pending)
+                setError(
+                  "Ask your administrator to approve your account before signing in.",
+                );
+              else if (result.user) done(result.user);
             }}
           />
         )}
-
-        {page === "teacher-logs" && (
-          <LogsReview
-            submissions={submissions}
-            onBack={() => setPage("portal")}
-            onRefresh={syncDatabase}
-          />
-        )}
-
-        {page === "submitted" && (
-          <div className="max-w-2xl mx-auto flex flex-col gap-8 text-center py-6 animate-[fadeIn_0.4s_ease-out]">
-            {/* Top alert tag */}
-            <div className="flex flex-col items-center gap-3">
-              <div className="h-14 w-14 rounded-full bg-emerald-50 flex items-center justify-center border border-emerald-150 animate-bounce">
-                <CheckCircle2 className="h-7 w-7 text-emerald-500" />
-              </div>
-              <h1 className="text-2xl font-black text-slate-900 tracking-tight font-sans">
-                Exam Form Submitted Successfully
-              </h1>
-              <p className="text-xs text-slate-500 font-medium">
-                Your coding scripts and multiple-choice answers have been safely
-                delivered to academic assessment databases.
-              </p>
-            </div>
-
-            {/* Academic Credential Certificate summary */}
-            {activeSubmission ? (
-              <div className="glass p-8 rounded-3xl border border-white/80 shadow-2xl relative text-left overflow-hidden flex flex-col gap-6">
-                {/* Visual watermark check */}
-                <div className="absolute top-2 right-2 text-[120px] font-black text-emerald-500/3 select-none pointer-events-none transform translate-x-12 translate-y-6">
-                  PASS
-                </div>
-
-                <div className="flex justify-between items-start border-b border-slate-100 pb-5">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">
-                      Verification Certificate Code
-                    </span>
-                    <code className="text-xs font-mono font-bold text-slate-500 uppercase bg-slate-100 px-2.5 py-1 rounded-md">
-                      SECURE_HASH-{activeSubmission.id.slice(-6)}
-                    </code>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => exportCertificateToPDF(activeSubmission)}
-                      title="Download Certificate PDF"
-                      className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-100 hover:border-indigo-200 p-2 rounded-xl transition-all cursor-pointer active:scale-95 flex items-center justify-center"
-                    >
-                      <Download className="h-4 w-4" />
-                    </button>
-                    <span className="text-xs font-bold font-mono text-slate-400">
-                      Logged:{" "}
-                      {new Date(
-                        activeSubmission.submittedAt || "",
-                      ).toLocaleDateString()}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[10px] font-black text-indigo-500 uppercase tracking-widest block font-sans">
-                    Academic Honesty & Integrity Report
-                  </span>
-                  <h2 className="text-2xl font-black text-slate-900 tracking-tight font-sans leading-none">
-                    {activeSubmission.candidateName}
-                  </h2>
-                  <span className="text-xs text-slate-500 font-mono italic">
-                    {activeSubmission.candidateEmail}
-                  </span>
-                </div>
-
-                <p className="text-xs text-slate-650 leading-relaxed font-semibold mt-1">
-                  The candidate completed the examination title{" "}
-                  <strong className="text-slate-800">
-                    &ldquo;{activeSubmission.examTitle}&rdquo;
-                  </strong>{" "}
-                  completely under verified lockdown rules. Frame tracking
-                  metrics compiled by the AI Proctoring engine confirmed
-                  compliance.
-                </p>
-
-                {/* Score indicators grid bento */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4.5 mt-2">
-                  {/* Grading score list */}
-                  <div className="bg-white p-4.5 rounded-2xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                      Grading Total
-                    </span>
-                    <strong className="text-2xl font-extrabold text-slate-800">
-                      {activeSubmission.score}{" "}
-                      <span className="text-sm text-slate-400">
-                        / {activeSubmission.maxScore}
-                      </span>
-                    </strong>
-                    <div className="text-[10px] text-indigo-500 font-semibold mt-1">
-                      Ratio Score:{" "}
-                      {Math.round(
-                        (activeSubmission.score / activeSubmission.maxScore) *
-                          100,
-                      )}
-                      %
-                    </div>
-                  </div>
-
-                  {/* Integrity score list */}
-                  <div className="bg-white p-4.5 rounded-2xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                      Lockdown Integrity
-                    </span>
-                    <strong className="text-2xl font-extrabold text-emerald-600 font-mono">
-                      {activeSubmission.integrityScore}%
-                    </strong>
-                    <div className="text-[10px] text-slate-400 font-semibold mt-1 flex items-center gap-1">
-                      <ShieldCheck className="h-3 w-3 text-emerald-500" /> Trust
-                      ranking verified
-                    </div>
-                  </div>
-
-                  {/* Proctor status metrics */}
-                  <div className="bg-white p-4.5 rounded-2xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block mb-1">
-                      Webcam AI Reports
-                    </span>
-                    <strong className="text-sm font-black text-slate-800 inline-block uppercase bg-slate-50 border px-2 py-1.5 rounded-lg border-slate-150 mt-1">
-                      {activeSubmission.status === "passed"
-                        ? "Trusted Pass"
-                        : activeSubmission.status === "review"
-                          ? "Manual Audit"
-                          : "Compromised"}
-                    </strong>
-                    <div className="text-[10px] text-slate-400 font-semibold mt-1">
-                      Violations logged: {activeSubmission.violations.length}{" "}
-                      total
-                    </div>
-                  </div>
-                </div>
-
-                {/* Listing of violations if any occurred */}
-                {activeSubmission.violations.length > 0 && (
-                  <div className="bg-slate-50 p-4 rounded-2xl border border-slate-150 flex flex-col gap-2 scale-98">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase flex items-center gap-1 text-slate-500">
-                      <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />{" "}
-                      Recorded Deviations
-                    </span>
-                    <div className="flex flex-col gap-1.5 mt-1 font-sans text-xs">
-                      {activeSubmission.violations.map((v, i) => (
-                        <div key={i} className="flex gap-2">
-                          <span className="text-rose-500 font-bold font-mono shrink-0">
-                            &bull;
-                          </span>
-                          <span className="text-slate-600 font-medium">
-                            {v.description}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="glass p-6 rounded-2xl text-slate-400 text-xs">
-                Synchroning grade logs...
-              </div>
-            )}
-
-            <div className="flex flex-col sm:flex-row justify-center items-center gap-4">
+      </section>
+      <WorkspaceGuide />
+    </main>
+  );
+}
+function notifyTabs() {
+  // Only share a change signal. Session credentials remain in the HttpOnly cookie.
+  localStorage.setItem("iris-session-change", String(Date.now()));
+}
+export default function App() {
+  const [user, set] = useState<User | null>(),
+    [page, go] = useState<Page>("Exams"),
+    [locked, lock] = useState(false),
+    [error, message] = useState("");
+  const [connections, showConnections] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const reset = () => {
+      active = false;
+      message("");
+      set(null);
+      go("Exams");
+      lock(false);
+      showConnections(false);
+    };
+    window.addEventListener("signed-out", reset);
+    function onChange(event: StorageEvent) {
+      if (event.key === "iris-session-change") reset();
+    }
+    function onRestore(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
+    window.addEventListener("storage", onChange);
+    window.addEventListener("pageshow", onRestore);
+    api("auth/me").then(
+      (r) => {
+        if (active) set(r.user);
+      },
+      () => {
+        if (active) reset();
+      },
+    );
+    return () => {
+      active = false;
+      window.removeEventListener("signed-out", reset);
+      window.removeEventListener("storage", onChange);
+      window.removeEventListener("pageshow", onRestore);
+    };
+  }, []);
+  if (user === undefined) return <div className="center">Opening Iris…</div>;
+  if (!user)
+    return (
+      <Auth
+        done={(account) => {
+          set(account);
+          notifyTabs();
+        }}
+      />
+    );
+  const teacher = user.role === "teacher";
+  return (
+    <div className={"workspace " + (locked ? "focus" : "")}>
+      {!locked && (
+        <aside>
+          <Brand />
+          <nav>
+            {Object.entries(pages).map(([p, Icon]) => (
               <button
-                onClick={() => {
-                  setCompletedSubmissionId(null);
-                  setPage("portal");
-                }}
-                className="w-full sm:w-auto bg-slate-900 hover:bg-black active:scale-95 text-white font-bold py-3.5 px-6 rounded-2xl text-xs transition-all cursor-pointer shadow-md"
+                key={p}
+                aria-current={page === p ? "page" : undefined}
+                onClick={() => go(p as Page)}
               >
-                Return to Portal Dashboard Screen
+                <Icon />
+                {p}
               </button>
-
-              {activeSubmission && (
-                <>
-                  <button
-                    onClick={() => exportDiagnosticReportPDF(activeSubmission, submissions)}
-                    className="w-full sm:w-auto bg-rose-700 hover:bg-rose-800 active:scale-95 text-white font-bold py-3.5 px-6 rounded-2xl text-xs shadow-lg shadow-rose-200 transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <Download className="h-4 w-4" /> View My Diagnostic Report
-                  </button>
-                  <button
-                    onClick={() => exportCertificateToPDF(activeSubmission)}
-                    className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold py-3.5 px-6 rounded-2xl text-xs shadow-lg shadow-indigo-150 transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <Download className="h-4 w-4" /> Export Certificate PDF
-                  </button>
-                </>
+            ))}
+          </nav>
+          <div className="connections">
+            <button
+              type="button"
+              aria-expanded={connections}
+              onClick={() => showConnections(!connections)}
+            >
+              Account connections
+            </button>
+            {connections && (
+              <GoogleLogin role={user.role} link complete={() => {}} />
+            )}
+          </div>
+          <div className="account">
+            <b>{user.name[0].toUpperCase()}</b>
+            <div>
+              <strong>{user.name}</strong>
+              <small>{user.role}</small>
+            </div>
+            <button
+              title="Sign out"
+              aria-label="Sign out"
+              onClick={async () => {
+                try {
+                  await api("auth/logout", {});
+                  window.dispatchEvent(new Event("signed-out"));
+                  notifyTabs();
+                } catch (e) {
+                  message(e.message);
+                }
+              }}
+            >
+              <LogOut />
+            </button>
+          </div>
+        </aside>
+      )}
+      <main className="content">
+        <div className="inner">
+          {error && <div role="alert">{error}</div>}
+          {!locked && (
+            <header>
+              <div className="kicker">
+                {teacher ? "Teacher" : "Student"} workspace <ArrowUpRight />
+              </div>
+              <h1>{page}</h1>
+            </header>
+          )}
+          <Suspense fallback={<p>Loading…</p>}>
+            <div className="view-surface" key={page}>
+              {page === "Exams" || page === "Interviews" ? (
+                <Catalog
+                  key={page}
+                  kind={page === "Exams" ? "exam" : "interview"}
+                  teacher={teacher}
+                  lock={lock}
+                  results={() => {
+                    lock(false);
+                    go("Results");
+                  }}
+                />
+              ) : page === "Results" ? (
+                <Results teacher={teacher} />
+              ) : (
+                <Campus key={page} page={page} teacher={teacher} />
               )}
             </div>
-          </div>
-        )}
+          </Suspense>
+        </div>
       </main>
     </div>
   );

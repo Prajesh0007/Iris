@@ -3,7 +3,15 @@
 # Iris Automated Deployment Script for AWS Free Tier (EC2 Ubuntu 24.04 / 22.04)
 # ==============================================================================
 
-set -e
+set -euo pipefail
+cd "$(dirname "$0")"
+for file in /etc/iris/tls/fullchain.pem /etc/iris/tls/privkey.pem; do
+    sudo test -s "$file" || { echo "Supply TLS file $file before deploying." >&2; exit 1; }
+done
+if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' 2>/dev/null; then
+    echo "Install Node.js 22 or 24 before deploying." >&2
+    exit 1
+fi
 
 echo "🚀 [1/7] Allocating 2GB Swap Memory (prevents OOM on t2.micro/t3.micro)..."
 if [ ! -f /swapfile ]; then
@@ -17,14 +25,9 @@ else
     echo "ℹ️ Swap file already exists. Skipping."
 fi
 
-echo "📦 [2/7] Installing Node.js 22, Nginx, MySQL, and dependencies..."
+echo "📦 [2/7] Installing Nginx, MySQL, and dependencies..."
 sudo apt-get update -y
-sudo apt-get install -y ca-certificates curl gnupg git nginx mysql-server
-
-if ! command -v node &> /dev/null; then
-    curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-    sudo apt-get install -y nodejs
-fi
+sudo apt-get install -y ca-certificates curl gnupg git nginx mysql-server python3-venv
 
 echo "Node Version: $(node -v)"
 echo "NPM Version: $(npm -v)"
@@ -36,40 +39,54 @@ echo "🗄️ [3/7] Configuring MySQL Database & Dedicated iris_user..."
 sudo systemctl start mysql
 sudo systemctl enable mysql
 
+if [ -e backend/.env ]; then
+  echo "Preserving existing backend/.env and database credentials."
+else
+DB_PASSWORD=$(openssl rand -hex 32)
 # Create database and dedicated user 'iris_user' with full privileges on Iris
-sudo mysql -e "CREATE DATABASE IF NOT EXISTS Iris CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-sudo mysql -e "CREATE USER IF NOT EXISTS 'iris_user'@'localhost' IDENTIFIED BY 'Iris@2026_SecureKey';"
-sudo mysql -e "ALTER USER 'iris_user'@'localhost' IDENTIFIED BY 'Iris@2026_SecureKey';"
-sudo mysql -e "GRANT ALL PRIVILEGES ON Iris.* TO 'iris_user'@'localhost';"
-sudo mysql -e "FLUSH PRIVILEGES;"
+sudo mysql <<SQL
+CREATE DATABASE IF NOT EXISTS Iris CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'iris_user'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
+GRANT ALL PRIVILEGES ON Iris.* TO 'iris_user'@'localhost';
+SQL
 echo "✅ MySQL database and user initialized."
 
 # Write backend environment file
 echo "📝 Writing backend/.env configuration..."
-cat << 'EOF' > backend/.env
+(umask 077
+cat << EOF > backend/.env
 PORT=3001
 DB_HOST=localhost
 DB_USER=iris_user
-DB_PASSWORD=Iris@2026_SecureKey
+DB_PASSWORD=${DB_PASSWORD}
 DB_NAME=Iris
-JWT_SECRET=super_secret_iris_jwt_key_2026
+
 EOF
+)
+fi
 
 echo "⚙️ [4/7] Building Backend..."
 cd backend
-npm install
-npm run build
+# Ubuntu releases without Python 3.13 can use a managed interpreter.
+if ! command -v uv >/dev/null && ! python3.13 -c 'import ensurepip' 2>/dev/null; then
+    python3 -m venv .uv-tools
+    .uv-tools/bin/python -m pip install uv==0.13.9
+    export PATH="$PWD/.uv-tools/bin:$PATH"
+fi
+sh setup.sh
 cd ..
 
 echo "🎨 [5/7] Building Frontend (Vite SPA)..."
 cd frontend
-npm install
+npm ci
 npm run build
 cd ..
 
 echo "🌐 [6/7] Deploying frontend static assets to Nginx..."
-sudo rm -rf /var/www/html/*
-sudo cp -r frontend/dist/* /var/www/html/
+sudo install -d -m 0755 /var/www/iris
+sudo cp -r frontend/dist/assets /var/www/iris/
+sudo install -m 0644 frontend/dist/sw.js /var/www/iris/sw.js
+sudo install -m 0644 frontend/dist/index.html /var/www/iris/index.html
 
 echo "🔧 Configuring Nginx..."
 sudo cp nginx.conf /etc/nginx/sites-available/default
@@ -78,12 +95,13 @@ sudo systemctl restart nginx
 sudo systemctl enable nginx
 
 echo "⚡ [7/7] Starting/Restarting Backend with PM2..."
-pm2 restart ecosystem.config.cjs --update-env || pm2 start ecosystem.config.cjs
+if pm2 describe iris-backend >/dev/null 2>&1; then pm2 delete iris-backend; fi
+pm2 start ecosystem.config.cjs
 pm2 save
-pm2 startup | tail -n 1 | sudo bash || true
+echo "Use pm2 startup to review and configure boot persistence."
 
 echo "================================================================================"
 echo "🎉 DEPLOYMENT COMPLETE!"
-echo "Your app is now running on http://$(curl -s ifconfig.me)"
+echo "Access Iris using the HTTPS hostname on your certificate."
 echo "Backend is managed via PM2: 'pm2 status' / 'pm2 logs'"
 echo "================================================================================"

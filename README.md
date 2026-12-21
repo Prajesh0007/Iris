@@ -1,20 +1,77 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Iris
 
-# Run and deploy your AI Studio app
+Iris is a React and FastAPI workspace for classes, timed exams and asynchronous interviews. Teachers publish questions and review responses. Students see open assessments and work for their classes.
 
-This contains everything you need to run your app locally.
+## Development
 
-View your app in AI Studio: https://ai.studio/apps/dda18b3c-a1cf-42a5-9269-4c5b4b9b8520
+Use Python 3.13 with venv (or uv to provision it), Node.js 22 or 24 and a dedicated MySQL or MariaDB database. Create the database with utf8mb4 and give the application account schema and data permissions on it. Make a backup before upgrading. Set DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME in backend/.env or the process environment. A local DB_SOCKET and matching operating system account can replace password authentication.
 
-## Run Locally
+Run these commands from the repository root.
 
-**Prerequisites:**  Node.js
+```sh
+npm run install:all
+npm run dev
+```
+
+The API runs in backend/.venv with Uvicorn, Pydantic, SQLAlchemy pooling and PyMySQL. The backend npm scripts wrap Python for convenience. Node dependencies in backend/package.json support only the integration tests. To run just the API, change into backend, run `sh setup.sh` and then `.venv/bin/python server.py`. Existing bcrypt hashes, opaque sessions and table names remain compatible.
+
+The frontend uses Vite on port 5173. The API listens on loopback port 3001. Set PORT and BACKEND_URL together when changing this. The server initializes its schema before accepting requests. A signed-out GET to /api/exams should return 401. A newly registered local student sees an empty catalog until an approved teacher publishes an assessment.
+
+## Access
+
+Register with the student form. New passwords need at least 12 characters and at most 72 UTF-8 bytes. Public registration cannot grant a teacher role. Production requires approval for students too. Set REQUIRE_STUDENT_APPROVAL=true to use the same rule locally.
+
+An administrator must verify the identity of the actual registrant and their institutional role independently. Iris does not send verification email. Run one of the following with the same database configuration as the API, replacing the sample address. Approval invalidates existing sessions. Sign in again with the assigned role.
+
+```sh
+npm run approve --prefix backend -- teacher person@example.org
+npm run approve --prefix backend -- student person@example.org
+```
+
+On this cloud development machine the local database owner can use the socket while MariaDB is running.
+
+```sh
+DB_SOCKET=/workspace/.iris-db/db.sock DB_USER="$(whoami)" DB_NAME=Iris npm run approve --prefix backend -- teacher person@example.org
+```
+
+Teachers manage their own assessments and results. Classes, attendance, library resources, notices, assignments and calendar administration are shared by trusted teachers in one institution. Use separate databases for separate institutions.
+
+## Assessment workflow
+
+1. Optionally create a class using student emails.
+2. Publish an exam or interview to that class or to all students. An opening date controls when students can begin. Duration starts on the first attempt.
+3. Students have one attempt. The server saves answers, enforces the deadline and finalizes expired attempts from the last saved responses. Manage shows participation and an answer key. Archiving removes new access while active attempts can finish.
+4. Multiple choice is scored on the server. Written answers and code are graded manually under Results. Publish points and feedback there. The print action supports saving a report as PDF.
+
+There is no server-side execution of student code, AI interviewer, camera monitoring or simulated browser lockdown. Google sign-in uses Google Identity Services and verified credentials. Users without a working password or linked Google identity need administrator-assisted account recovery.
+
+## Upgrade and deployment
+
+- Old sessions are invalid. Previously self-assigned teachers require approval. Production also requires approval for existing students. Rotate database credentials from earlier deployments and remove any obsolete secrets.
+- The migration archives three known seed rows. Pre-upgrade exams without a trusted owner stay out of the catalog. Preserve their database backup and republish reviewed questions from the teacher interface. Legacy interview transcripts, separate grade records and proctor data are retained in the database but have no new UI. Finish any active legacy attempts before upgrading.
+- Build the frontend with npm run build. Run backend/server.py from backend with its virtual environment. Use one persistent Uvicorn worker for expiry and rate limiting. Set NODE_ENV=production. The dedicated-host Nginx configuration serves HTTPS, rejects plaintext HTTP and overwrites X-Forwarded-Proto and X-Forwarded-For. Before running deploy-aws.sh, install Node 22 or 24 and place a valid certificate chain and private key at `/etc/iris/tls/fullchain.pem` and `/etc/iris/tls/privkey.pem`. Restrict private key permissions to root. The script replaces the default Nginx site and serves files from /var/www/iris. If an existing database account is in use, configure backend/.env before deployment. Keep the API port private.
+- Session cookies are HttpOnly and SameSite Strict, secure in production, with an eight-hour expiry. Mutations require same-origin JSON and X-Iris set to 1. Registration allows five attempts per IP in 15 minutes. Login limits are 30 failed attempts per IP and eight per normalized email within 15 minutes. Authentication limits are shared through the database. General API throttles are process-local. Evaluate shared campus IP limits before large exams.
+- File uploads are stored as data URLs with a 5 MB UI limit. Downloads are served as attachments. Plan malware scanning, backups, retention and load testing before accepting public uploads.
+
+## Checks
+
+```sh
+npm run check --prefix frontend
+npm run check --prefix backend
+npm run build
+npm test --prefix backend
+npm run test:browser --prefix backend
+```
+
+For an Express upgrade, stop the old service before starting Uvicorn on the same port. The old Node server bundle is no longer used.
+
+The integration tests need port 3198 and a test database user allowed to create and drop a temporary database. They use a random database name and remove it after the run. On the cloud development instance use the DB_SOCKET and DB_USER settings above with npm test --prefix backend.
 
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+The browser test starts an isolated API on 3199 and Vite on 5184. Install Chromium at /usr/bin/chromium or set CHROMIUM_PATH. Both test commands create and drop their own randomly named database. Use a local test database account with the necessary permissions. For dependency checks run npm audit at the root and in both subdirectories, then pip-audit against backend/requirements.txt.
+
+### Google sign-in
+
+Create a Google OAuth client of type **Web application** and add each frontend origin under **Authorized JavaScript origins**. Set `GOOGLE_CLIENT_ID` on the FastAPI service to that client ID. Include `https://iris-smoky-rho.vercel.app` if deploying to that origin. The Google Identity Services button appears when this setting is available. Google-only student accounts follow the same administrator approval policy as password accounts. Existing users sign in first and use **Account connections** to link Google. Teachers receive their role through administrator approval.
+
+The frontend and `/api` need to share an origin. Configure the FastAPI service with the existing MariaDB/MySQL host, port, username, password and database. Apply the schema before accepting traffic. On a persistent service it is initialized at startup. For serverless deployment run the schema migration explicitly with `cd backend && .venv/bin/python -c 'from db import migrate; migrate()'` and use a scheduled worker for unattended exam expiry.

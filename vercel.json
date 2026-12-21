@@ -3,7 +3,7 @@
   "services": {
     "backend": {
       "root": "backend",
-      "framework": "express"
+      "framework": "fastapi"
     },
     "frontend": {
       "root": "frontend",
@@ -13,12 +13,6 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/socket.io/(.*)",
       "destination": {
         "service": "backend"
       }

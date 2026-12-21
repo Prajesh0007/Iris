@@ -1,12 +1,6 @@
 {
-  "name": "GlassExam Live",
-  "description": "A glassmorphic coding exam and quiz platform with real-time AI proctoring, lockdown browser simulation, and instant code evaluation.",
-  "requestFramePermissions": [
-    "camera",
-    "microphone",
-    "display-capture"
-  ],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "name": "Iris",
+  "description": "A classroom workspace for timed exams, asynchronous interviews, assignments and feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
 }

@@ -3,7 +3,8 @@ module.exports = {
     {
       name: 'iris-backend',
       cwd: './backend',
-      script: 'dist/server.cjs',
+      script: 'server.py',
+      interpreter: require('node:path').join(__dirname, 'backend/.venv/bin/python'),
       instances: 1,
       autorestart: true,
       watch: false,

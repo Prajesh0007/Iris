@@ -1,0 +1,64 @@
+import { useEffect, useState } from "react";
+export type User = { name: string; email: string; role: "student" | "teacher" };
+export async function api<T = any>(
+  path: string,
+  data?: unknown,
+  method = data === undefined ? "GET" : "POST",
+): Promise<T> {
+  const response = await fetch("/api/" + path, {
+    method,
+    headers: {
+      "X-Iris": "1",
+      ...(data !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    body: JSON.stringify(data),
+    cache: "no-store",
+  }).catch(() => {
+    throw Error(
+      "Iris could not reach the server. Check your connection and try again.",
+    );
+  });
+  if (response.status === 204) return undefined as T;
+  const result = await response.json().catch(() => {
+    throw Error(
+      "Iris received an invalid response from the server. Please try again shortly.",
+    );
+  });
+  if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("auth/"))
+      window.dispatchEvent(new Event("signed-out"));
+    throw Error(result.error || "Request failed");
+  }
+  return result;
+}
+export function useData<T = any[]>(path: string) {
+  const [revision, refresh] = useState(0);
+  const [state, set] = useState<{ path: string; data?: T; error?: string }>({
+    path,
+  });
+  useEffect(() => {
+    let active = true;
+    if (!path) return;
+    set({ path });
+    api<T>(path).then(
+      (data) => {
+        if (active) set({ path, data });
+      },
+      (e) => {
+        if (active) set({ path, error: e.message });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [path, revision]);
+  return {
+    ...(state.path === path ? state : { data: undefined, error: undefined }),
+    reload: () => refresh((v) => v + 1),
+  };
+}
+export const when = (value: string) =>
+  new Date(value).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });

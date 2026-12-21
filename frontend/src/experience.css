@@ -1,0 +1,277 @@
+:root {
+  --green: #5838d1;
+  --edge: #e4def1;
+  --muted: #625c74;
+  --mint: #ede7ff;
+  color: #211a35;
+  background: #f7f5fc;
+}
+button.primary {
+  background: #5838d1;
+  box-shadow: 0 5px 12px #5232c82a;
+}
+button.primary:hover {
+  background: #4525b4;
+}
+button:hover {
+  background: #f3edff;
+  border-color: #c5b7ec;
+}
+:focus-visible {
+  outline-color: #7654e5;
+}
+.access {
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  align-items: stretch;
+  padding: 16px;
+  gap: 16px;
+  background: #f5f2fb;
+}
+.access .cover {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: min(800px, calc(100svh - 32px));
+  margin: 0;
+  padding: clamp(28px, 4.2vw, 66px);
+  border-radius: 25px;
+  background:
+    radial-gradient(ellipse at 65% 24%, #3e2577, transparent 55%),
+    linear-gradient(145deg, #221846, #120f28 80%);
+}
+.cover .brand {
+  position: relative;
+  z-index: 1;
+}
+.cover .brand svg,
+.cover .kicker {
+  color: #c9b7ff;
+}
+.cover .hero-copy {
+  position: relative;
+  z-index: 1;
+  padding: 310px 0 0;
+}
+.cover h1 {
+  font-size: clamp(43px, 5.7vw, 92px);
+  line-height: 1.02;
+  margin: 17px 0;
+  max-width: 9em;
+}
+.cover h1 p {
+  color: inherit;
+  font: inherit;
+  max-width: inherit;
+}
+.cover .hero-copy > p {
+  color: #ded4f8;
+}
+.iris-scene {
+  position: absolute;
+  inset: 4% 1% auto 12%;
+  height: min(54%, 430px);
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, #a484ff29, transparent 66%);
+}
+.iris-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.guide-link {
+  display: inline-flex;
+  color: #d8c9ff;
+  margin-top: 22px;
+}
+.login {
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 25px;
+  align-content: center;
+  gap: 22px;
+  padding: clamp(22px, 5vw, 76px);
+  min-height: 570px;
+  box-shadow: 0 15px 55px #33216309;
+}
+.login .brand {
+  display: none;
+}
+.login form {
+  width: min(100%, 400px);
+}
+.google-control {
+  display: grid;
+  gap: 9px;
+  width: min(100%, 400px);
+  overflow-wrap: anywhere;
+}
+.workspace-guide {
+  grid-column: 1 / -1;
+  padding: clamp(30px, 6vw, 86px);
+  scroll-margin-top: 20px;
+}
+.workspace-guide h2 {
+  font-size: clamp(29px, 4vw, 49px);
+  margin-bottom: 28px;
+}
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.guide-card {
+  background: white;
+  border-radius: 22px;
+  min-height: 190px;
+}
+.guide-card svg {
+  color: var(--green);
+  background: var(--mint);
+  border-radius: 9px;
+  width: 40px;
+  height: 40px;
+  padding: 9px;
+}
+.guide-card h3 {
+  margin: 8px 0 0;
+}
+.workspace {
+  background: radial-gradient(at top right, #eae2fb, transparent 38%), #f7f5fc;
+}
+.workspace aside {
+  background: #21183b;
+  color: #f8f4ff;
+  border: 0;
+}
+.workspace aside .brand svg {
+  color: #c8b5ff;
+}
+.workspace nav button {
+  color: #d2c8e7;
+}
+.workspace nav button:hover,
+.workspace nav [aria-current] {
+  background: #483463;
+  color: white;
+}
+.workspace aside .account {
+  border-color: #514266;
+}
+.workspace aside small {
+  color: #cbbfdf;
+}
+.workspace .account b {
+  background: #4b3573;
+}
+.workspace aside .google-control button {
+  background: #483463;
+  color: white;
+}
+.workspace aside .connections {
+  margin-top: auto;
+}
+.workspace aside .connections button {
+  color: #e2d8f7;
+  padding-inline: 7px;
+}
+.workspace aside .connections + .account {
+  margin-top: 0;
+}
+.workspace .panel,
+.workspace article,
+.record,
+.empty {
+  border-radius: 19px;
+}
+.workspace article {
+  transition:
+    transform 0.22s,
+    box-shadow 0.22s;
+}
+.workspace article:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 28px #34246812;
+}
+.view-surface {
+  animation: iris-enter 0.32s ease-out both;
+}
+@keyframes iris-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 900px) {
+  .access {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .access .cover {
+    min-height: 430px;
+    grid-row: 2;
+  }
+  .cover .hero-copy {
+    padding-top: 180px;
+  }
+  .iris-scene {
+    height: 255px;
+    inset: 0 0 auto 16%;
+  }
+  .login {
+    grid-row: 1;
+    min-height: 570px;
+  }
+  .login > .brand {
+    display: flex;
+  }
+  .workspace aside .connections {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 620px) {
+  .guide-grid {
+    grid-template-columns: 1fr;
+  }
+  .access {
+    padding: 10px;
+    gap: 10px;
+  }
+  .login {
+    padding: 24px 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-surface {
+    animation: none;
+  }
+  .workspace article {
+    transition: none;
+  }
+  .workspace article:hover {
+    transform: none;
+  }
+}
+.login form > div:has(> .rg-button) {
+  display: block;
+}
+.login .rg-button {
+  width: 100%;
+}
+.login .rg-button .rg-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rg-button,
+  .rg-button *,
+  .rg-button *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,15 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App.tsx";
 import "./index.css";
+import App from "./App.tsx";
 
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("/sw.js")
-      .catch((err) => console.log("SW registration failed: ", err));
-  });
-}
+localStorage.removeItem("iris_user");
+localStorage.removeItem("iris_token");
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

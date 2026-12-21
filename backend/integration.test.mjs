@@ -5,6 +5,9 @@ import { startTestServer } from "./test-server.mjs";
 
 test("Iris authenticated workflows on a disposable database", async (t) => {
   const { db } = await startTestServer(t, 3198);
+  const readiness = await fetch("http://127.0.0.1:3198/api/health");
+  assert.equal(readiness.status, 200);
+  assert.deepEqual(await readiness.json(), { status: "ok" });
   function client() {
     let cookie = "";
     return async (

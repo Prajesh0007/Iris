@@ -9,28 +9,65 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import URL, create_engine
+from sqlalchemy import URL, create_engine, event
 from sqlalchemy.exc import DBAPIError
 
 load_dotenv()
 env = os.getenv
-if not env("DB_PASSWORD") and not env("DB_SOCKET"):
-    raise RuntimeError("Configure DB_PASSWORD or DB_SOCKET")
+
+
+def configured():
+    if env("DB_SOCKET"):
+        return True
+    if env("VERCEL") == "1":
+        return all(
+            env(name) for name in ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
+        )
+    return bool(env("DB_PASSWORD"))
+
+
+class DatabaseUnavailable(RuntimeError):
+    pass
+
+
+def database_port():
+    value = env("DB_PORT", "3306")
+    if (
+        value.isascii()
+        and value.isdecimal()
+        and len(value) <= 5
+        and 0 < int(value) <= 65535
+    ):
+        return int(value)
+    return None
+
+
+port = database_port()
 engine = create_engine(
     URL.create(
         "mysql+pymysql",
         username=env("DB_USER", "iris_user"),
         password=env("DB_PASSWORD"),
         host=env("DB_HOST", "localhost"),
-        port=int(env("DB_PORT", "3306")),
+        port=port,
         database=env("DB_NAME", "Iris"),
     ),
-    connect_args={"charset": "utf8mb4", "unix_socket": env("DB_SOCKET")},
+    connect_args={
+        "charset": "utf8mb4",
+        "unix_socket": env("DB_SOCKET"),
+        "connect_timeout": 5,
+    },
     pool_pre_ping=True,
     isolation_level="READ COMMITTED",
     pool_size=10,
     max_overflow=0,
 )
+
+
+@event.listens_for(engine, "do_connect")
+def require_database_configuration(dialect, connection_record, args, kwargs):
+    if not configured() or port is None:
+        raise DatabaseUnavailable("Missing or invalid database configuration")
 
 
 def migrate():

@@ -21,7 +21,9 @@ export async function api<T = any>(
   if (response.status === 204) return undefined as T;
   const result = await response.json().catch(() => {
     throw Error(
-      "Iris received an invalid response from the server. Please try again shortly.",
+      response.status >= 500
+        ? "The Iris account service is unavailable. Please contact your Iris administrator."
+        : "The Iris API returned an unexpected response. Please contact your Iris administrator.",
     );
   });
   if (!response.ok) {

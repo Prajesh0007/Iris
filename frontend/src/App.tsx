@@ -216,7 +216,7 @@ function AdminAuth({ done }: { done: (u: User) => void }) {
       <Aperture size={36} aria-hidden="true" />
       <p className="admin-eyebrow"><ShieldCheck size={16} aria-hidden="true" /> Iris administration</p>
       <h1>Administrator sign in</h1>
-      <p>Manage accounts and teacher access.</p>
+      <p>Use an administrator account to manage teacher access. Student and teacher credentials cannot sign in here.</p>
       <form className="stack" onSubmit={async (event) => {
         event.preventDefault();
         setBusy(true);
@@ -236,6 +236,7 @@ function AdminAuth({ done }: { done: (u: User) => void }) {
         {error && <p role="alert" className="admin-message">{error}</p>}
         <button type="submit" className="admin-primary" disabled={busy}>{busy ? "Signing in…" : "Sign in as administrator"}</button>
       </form>
+      <a href="/admin/setup">Set up the first administrator</a>
       <a href="/">Go to student and teacher sign in</a>
     </section>
   </main>;

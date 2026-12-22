@@ -91,6 +91,7 @@
 .admin-login-panel .password { display: block; }
 .admin-login-panel .password button { min-height: 0; }
 .admin-login-panel > a { margin-top: 16px; }
+.admin-login-panel > a + a { margin-top: 0; }
 .login .switch button { gap: 5px; padding-inline: 5px; }
 .login .switch button svg { width: 18px; flex: none; }
 @media (max-width: 400px) { .login .switch button { font-size: 12px; gap: 3px; } .login .switch button svg { width: 15px; } }

@@ -10,6 +10,9 @@ export default defineConfig(() => {
     build: {
       outDir: path.resolve(__dirname, "dist"),
       emptyOutDir: true,
+      // Keep bundled fonts as same-origin files so the production CSP can
+      // reject data: font sources without blocking our own typography.
+      assetsInlineLimit: 0,
     },
     resolve: {
       alias: {

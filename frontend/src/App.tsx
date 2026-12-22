@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, useEffect } from "react";
 import {
   Aperture,
   ArrowRight,
-  ArrowUpRight,
+  FileText,
   BookOpen,
   CalendarDays,
   ClipboardList,
@@ -17,7 +17,6 @@ import {
   CheckCheck,
 } from "lucide-react";
 import { api, ApiError, User } from "./api";
-import { RadialGlowButton } from "./vendor/vengeance/RadialGlowButton";
 import GoogleLogin from "./GoogleLogin";
 import { LandingHero, WorkspaceGuide } from "./Landing";
 import "./experience.css";
@@ -25,9 +24,10 @@ import Dashboard from "./Dashboard";
 import WorkspaceMotion from "./WorkspaceMotion";
 import { Catalog, Results } from "./Assessments";
 const Campus = lazy(() => import("./Campus"));
+const IrisScene = lazy(() => import("./IrisScene"));
 const pages = {
   Overview: LayoutGrid,
-  Exams: LayoutGrid,
+  Exams: FileText,
   Interviews: MessagesSquare,
   Results: CheckCheck,
   Assignments: ClipboardList,
@@ -38,6 +38,18 @@ const pages = {
   Attendance: GraduationCap,
 };
 type Page = keyof typeof pages;
+const pageContext: Record<Page, string> = {
+  Overview: "Your assessments, upcoming work and progress.",
+  Exams: "Timed assessments and question-based practice.",
+  Interviews: "Teacher-created interview prompts and feedback.",
+  Results: "Submitted assessments, scores and feedback.",
+  Assignments: "Coursework, submission files and deadlines.",
+  Library: "Learning materials shared with your class.",
+  Calendar: "Upcoming academic events and dates.",
+  Notices: "Announcements from your institution.",
+  Classes: "Class membership and student groups.",
+  Attendance: "Class attendance and session records.",
+};
 function Brand() {
   return (
     <div className="brand">
@@ -54,8 +66,9 @@ function Auth({ done }: { done: (u: User) => void }) {
     [show, reveal] = useState(false);
   return (
     <main className="access">
+      <a className="skip-link" href="#sign-in">Skip to sign in</a>
       <LandingHero brand={<Brand />} />
-      <section className="login">
+      <section className="login" id="sign-in" tabIndex={-1}>
         <Brand />
         <form
           className="stack"
@@ -122,6 +135,7 @@ function Auth({ done }: { done: (u: User) => void }) {
               name="email"
               type="email"
               autoComplete="username"
+              spellCheck={false}
               placeholder="you@school.edu"
               required
             />
@@ -149,10 +163,10 @@ function Auth({ done }: { done: (u: User) => void }) {
             </div>
           </label>
           {error && <div role="alert">{error}</div>}
-          <RadialGlowButton type="submit" className="primary" disabled={busy}>
+          <button type="submit" className="primary" disabled={busy}>
             {busy ? "Please wait…" : create ? "Create account" : "Sign in"}
             <ArrowRight />
-          </RadialGlowButton>
+          </button>
           {role === "student" ? (
             <button
               className="link"
@@ -272,19 +286,21 @@ export default function App() {
       />
     );
   const teacher = user.role === "teacher";
+  const PageIcon = pages[page];
   return (
     <div className={"workspace " + (locked ? "focus" : "")}>
+      {!locked && <a className="skip-link" href="#workspace-main">Skip to main content</a>}
       {!locked && (
         <aside>
           <Brand />
-          <nav>
+          <nav aria-label="Workspace sections">
             {Object.entries(pages).map(([p, Icon]) => (
               <button
                 key={p}
                 aria-current={page === p ? "page" : undefined}
                 onClick={() => go(p as Page)}
               >
-                <Icon />
+                <span className="dock-icon" aria-hidden="true"><Icon /></span>
                 {p}
               </button>
             ))}
@@ -325,15 +341,25 @@ export default function App() {
           </div>
         </aside>
       )}
-      <main className="content">
+      <main className="content" id="workspace-main" tabIndex={-1}>
         <div className="inner">
           {error && <div role="alert">{error}</div>}
           {!locked && (
-            <header>
-              <div className="kicker">
-                {teacher ? "Teacher" : "Student"} workspace <ArrowUpRight />
+            <header className={page === "Overview" ? "overview-heading" : "module-heading"}>
+              <div>
+                <div className="kicker">{teacher ? "Teacher" : "Student"} workspace</div>
+                <h1>{page}</h1>
+                <p className="page-context">{pageContext[page]}</p>
               </div>
-              <h1>{page}</h1>
+              {page === "Overview" ? (
+                <div className="page-icon" aria-hidden="true"><PageIcon size={30} strokeWidth={1.8} /></div>
+              ) : (
+                <div className="module-art">
+                  <Suspense fallback={<div className="page-icon"><PageIcon size={30} /></div>}>
+                    <IrisScene section={page} />
+                  </Suspense>
+                </div>
+              )}
             </header>
           )}
           <Suspense fallback={<p>Loading…</p>}>

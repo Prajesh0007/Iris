@@ -12,7 +12,7 @@ from pydantic import AfterValidator, EmailStr, Field
 from db import DB, Model, Title, check, engine, env, uid
 
 router = APIRouter(prefix="/auth")
-production = env("NODE_ENV") == "production"
+production = env("NODE_ENV") == "production" or env("VERCEL") == "1"
 approval = production or env("REQUIRE_STUDENT_APPROVAL") == "true"
 Email = Annotated[EmailStr, Field(max_length=254), AfterValidator(str.lower)]
 dummy = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt())

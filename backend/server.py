@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -14,6 +15,7 @@ import auth
 import campus
 import google_login
 from db import DatabaseUnavailable, check, engine, migrate
+from normalization import VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +24,7 @@ def sweep(cleanup):
     if cleanup:
         with engine.begin() as conn:
             conn.exec_driver_sql("DELETE FROM sessions WHERE expires<NOW()")
-    assessments.expire()
+    return assessments.expire()
 
 
 async def maintenance():
@@ -85,6 +87,23 @@ def root():
     return {"service": "Iris API", "health": "/api/health"}
 
 
+@app.get("/api/config")
+def config():
+    return {"maxUploadBytes": campus.upload_limit()}
+
+
+@app.get("/api/internal/maintenance")
+def scheduled_maintenance(request: Request):
+    # Vercel sends the configured cron secret as a bearer token. The route
+    # is deliberately disabled until the operator provisions the secret.
+    secret = os.getenv("CRON_SECRET")
+    check(secret, 503, "Scheduled maintenance is not configured.")
+    supplied = request.headers.get("authorization", "")
+    expected = f"Bearer {secret}"
+    check(secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")), 401, "Unauthorized")
+    return {"processed": sweep(True)}
+
+
 @app.get("/api/health")
 def health():
     with engine.connect() as connection:
@@ -92,6 +111,10 @@ def health():
         connection.exec_driver_sql("SELECT bucket FROM auth_limits LIMIT 0")
         connection.exec_driver_sql("SELECT email FROM class_members LIMIT 0")
         connection.exec_driver_sql("SELECT answer_revision FROM attempts LIMIT 0")
+        version = connection.exec_driver_sql("SELECT version FROM schema_migrations WHERE version=%s", (VERSION,)).scalar()
+        check(version, 503, "The Iris database migration is required.")
+        connection.exec_driver_sql("SELECT class_id FROM exams_class_targets LIMIT 0")
+        connection.exec_driver_sql("SELECT response FROM attempt_answers LIMIT 0")
     return {"status": "ok"}
 
 
@@ -159,14 +182,17 @@ async def protect(request: Request, call_next):
                 "Use the Iris app.",
             )
             maximum = (
-                4096
+                16384
+                if path.startswith("/api/auth/google/")
+                else 4096
                 if path.startswith("/api/auth/")
-                else 8388608
+                else campus.upload_body_limit()
                 if path in ("/api/tasks", "/api/notes", "/api/task-submissions")
                 else 1048576
             )
             length = headers.get("content-length", "")
-            check(length.isdecimal(), 411, "Content length required.")
+            check(length.isascii() and length.isdecimal(), 411, "Content length required.")
+            check(len(length) <= 10, 413, "Upload too large.")
             check(int(length) <= maximum, 413, "Upload too large.")
             if path == "/api/auth/register":
                 await asyncio.to_thread(auth.auth_limit, "register", ip, 5)

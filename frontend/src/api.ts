@@ -33,6 +33,8 @@ export async function api<T = any>(
   });
   if (response.status === 204) return undefined as T;
   const result = await response.json().catch(() => {
+    if (response.status === 413)
+      throw new ApiError(413, "The request is too large for this deployment. Choose a smaller attachment or shorten the content.");
     throw Error(
       response.status >= 500
         ? "The Iris account service is unavailable. Please contact your Iris administrator."

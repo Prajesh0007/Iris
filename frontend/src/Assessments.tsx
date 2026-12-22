@@ -1,7 +1,8 @@
 import { persistAttemptDraft, recoverAttemptDraft } from "./attemptDraft";
 import type { Answer, AttemptWork } from "./attemptDraft";
 import { AnimatedNumber } from "./vendor/skiper/AnimatedNumber";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
+import type { ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -53,6 +54,37 @@ type Attempt = {
   revision?: number;
   remaining: number;
 };
+function AssessmentDialog({ title, busy, close, children }: {
+  title: string;
+  busy: boolean;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    const trigger = document.activeElement;
+    element?.showModal();
+    return () => {
+      element?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="assessment-dialog"
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <section className="panel stack">{children}</section>
+    </dialog>
+  );
+}
+
 export function Catalog({
   teacher,
   kind,
@@ -148,10 +180,9 @@ export function Catalog({
       ) : list.length === 0 ? (
         <div className="empty">
           <Icon />
-          <h2>{query ? "No matches" : "No " + kind + "s yet"}</h2>
+          <h2>{query || filter !== "all" ? "No matches" : "No " + kind + "s yet"}</h2>
           <p>
-            {query
-              ? "Try another search."
+            {query || filter !== "all" ? "Try another search or status filter."
               : teacher
                 ? "Create your first " + kind + " to share it with students."
                 : "Published " + kind + "s will appear here."}
@@ -206,13 +237,7 @@ export function Catalog({
         </div>
       )}
       {entry && (
-        <div className="shade">
-          <section
-            className="panel stack"
-            role="dialog"
-            aria-modal="true"
-            aria-label={entry.title}
-          >
+        <AssessmentDialog title={entry.title} busy={busy} close={() => select(undefined)}>
             <h2>{entry.title}</h2>
             <p>{entry.description}</p>
             <strong>
@@ -302,8 +327,7 @@ export function Catalog({
                 </button>
               )}
             </div>
-          </section>
-        </div>
+          </AssessmentDialog>
       )}
     </>
   );
@@ -516,7 +540,7 @@ function Session({
           {String(seconds % 60).padStart(2, "0")}
         </strong>
       </div>
-      <progress max={questions.length} value={count} />
+      <progress aria-label="Questions answered" max={questions.length} value={count} />
       <div className="row">
         <small>
           {count} of {questions.length} answered
@@ -708,12 +732,13 @@ export function Results({ teacher }: { teacher: boolean }) {
         <label className="search">
           <Search />
           <input
+            aria-label="Search results"
             placeholder="Search results"
             value={query}
             onChange={(e) => search(e.target.value)}
           />
         </label>
-        <button onClick={reload} title="Refresh">
+        <button onClick={reload} title="Refresh" aria-label="Refresh">
           <RefreshCw />
         </button>
       </div>

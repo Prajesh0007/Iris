@@ -5,11 +5,13 @@ from json import dumps
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, Field, StrictInt
 
 from auth import Email, Student, Teacher, User
-from db import DB, Description, Model, Title, check, iso, parse, uid
+from normalization import audience_by_record, replace_class_targets
+from db import DB, Description, Model, Title, check, env, iso, parse, uid
 
 router = APIRouter()
 
@@ -26,10 +28,11 @@ def classes(user: User, db: DB):
             "SELECT c.id,c.name FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s ORDER BY c.name",
             user["email"],
         )
-    return [
-        dict(c, students=parse(c["students"]))
-        for c in db.all("SELECT id,name,students FROM classes ORDER BY name")
-    ]
+    records = db.all("SELECT id,name FROM classes ORDER BY name")
+    memberships = {}
+    for member in db.all("SELECT class_id,email FROM class_members ORDER BY email"):
+        memberships.setdefault(member["class_id"], []).append({"email": member["email"]})
+    return [dict(c, students=memberships.get(c["id"], [])) for c in records]
 
 
 @router.post("/classes", status_code=201)
@@ -37,10 +40,7 @@ def create_group(data: Group, user: Teacher, db: DB):
     key = uid()
     emails = list(dict.fromkeys(data.students))
     db.run(
-        "INSERT INTO classes(id,name,students) VALUES(%s,%s,%s)",
-        key,
-        data.name,
-        dumps([{"email": e} for e in emails]),
+        "INSERT INTO classes(id,name,students) VALUES(%s,%s,NULL)", key, data.name,
     )
     db.conn.exec_driver_sql(
         "INSERT INTO class_members(class_id,email) VALUES (%s,%s)",
@@ -75,7 +75,7 @@ class Roll(Model):
 
 @router.post("/attendance", status_code=201)
 def record(data: Roll, user: Teacher, db: DB):
-    group = db.one("SELECT students FROM classes WHERE id=%s FOR UPDATE", data.classId)
+    group = db.one("SELECT id FROM classes WHERE id=%s FOR UPDATE", data.classId)
     check(group, 404)
     members = {
         row["email"]
@@ -135,27 +135,27 @@ def event(data: Event, user: Teacher, db: DB):
     return {"ok": True}
 
 
-def visible(db, user, rows):
-    if user["role"] == "teacher":
+def visible(db, user, rows, table):
+    if user["role"] == "teacher" or table == "task_submissions":
         return rows
     groups = db.all(
         "SELECT c.id,c.department,c.year FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s",
         user["email"],
     )
-
-    def matches(row):
-        for field, key in (
-            ("target_classes", "id"),
-            ("target_departments", "department"),
-            ("target_years", "year"),
-        ):
-            targets = parse(row.get(field))
-            if targets and not any(g[key] in targets for g in groups):
-                return False
-        return True
-
-    return list(filter(matches, rows))
-
+    fields = [("class", "id")]
+    if table in ("tasks", "notes"):
+        fields += [("department", "department"), ("year", "year")]
+    if table == "notices":
+        fields = [("class", "id")]
+    targets = {field: audience_by_record(db, table, field) for field, _ in fields}
+    return [
+        row for row in rows
+        if all(
+            not targets[field].get(row["id"])
+            or any(group[key] in targets[field][row["id"]] for group in groups)
+            for field, key in fields
+        )
+    ]
 
 @router.get("/notices")
 def notices(user: User, db: DB):
@@ -165,6 +165,7 @@ def notices(user: User, db: DB):
         db.all(
             "SELECT id,title,content description,author,date,target_classes FROM notices ORDER BY date DESC"
         ),
+        "notices",
     )
 
 
@@ -202,13 +203,29 @@ def decode(value):
     return content
 
 
+def upload_limit():
+    # Five MB is retained on a persistent host. On Vercel, base64 encoding
+    # must fit within the default 4.5 MB function request-body limit.
+    return 3_000_000 if env("VERCEL") == "1" else 5_000_000
+
+
+def upload_body_limit():
+    return 4_200_000 if env("VERCEL") == "1" else 8_388_608
+
+
+def download_chunks(content):
+    for offset in range(0, len(content), 256 * 1024):
+        yield content[offset:offset + 256 * 1024]
+
+
 class Attachment(Model):
     filename: Title
     data: str = Field(max_length=7000000)
 
     def size(self):
         size = len(decode(self.data))
-        check(size <= 5000000, 413, "File exceeds 5 MB")
+        limit = upload_limit()
+        check(0 < size <= limit, 413, f"Choose a non-empty file up to {limit // 1_000_000} MB.")
         return size
 
 
@@ -239,14 +256,16 @@ def notes(user: User, db: DB):
         db.all(
             "SELECT id,title,description,filename,uploaded_by author,target_classes,target_departments,target_years FROM notes ORDER BY upload_date DESC"
         ),
+        "notes",
     )
 
 
 @router.post("/notes", status_code=201)
 def note(data: Resource, user: Teacher, db: DB):
+    key = uid()
     db.run(
         "INSERT INTO notes(id,title,description,target_classes,filename,file_data,uploaded_by,size_bytes) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-        uid(),
+        key,
         data.title,
         data.description,
         data.targets(db),
@@ -255,6 +274,7 @@ def note(data: Resource, user: Teacher, db: DB):
         user["name"],
         data.file.size(),
     )
+    replace_class_targets(db, "notes", key, data.classId)
     return {"ok": True}
 
 
@@ -266,6 +286,7 @@ def tasks(user: User, db: DB):
         db.all(
             "SELECT id,title,description,deadline,filename,created_by author,target_classes,target_departments,target_years FROM tasks ORDER BY deadline DESC"
         ),
+        "tasks",
     )
 
 
@@ -274,9 +295,10 @@ def task(data: Task, user: Teacher, db: DB):
     check(data.deadline > datetime.now(UTC), 400, "Choose a future deadline.")
     if data.file:
         data.file.size()
+    key = uid()
     db.run(
         "INSERT INTO tasks(id,title,description,target_classes,filename,file_url,created_by,deadline,type) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'assignment')",
-        uid(),
+        key,
         data.title,
         data.description,
         data.targets(db),
@@ -285,6 +307,7 @@ def task(data: Task, user: Teacher, db: DB):
         user["name"],
         data.deadline.astimezone(UTC).isoformat(),
     )
+    replace_class_targets(db, "tasks", key, data.classId)
     return {"ok": True}
 
 
@@ -299,9 +322,10 @@ def submit(data: Work, user: Student, db: DB):
         db,
         user,
         db.all(
-            "SELECT deadline,target_classes,target_departments,target_years FROM tasks WHERE id=%s",
+            "SELECT id,deadline,target_classes,target_departments,target_years FROM tasks WHERE id=%s",
             data.taskId,
         ),
+        "tasks",
     )
     check(tasks, 404)
     check(
@@ -348,8 +372,9 @@ def download(
         db,
         user,
         db.all(
-            f"SELECT filename,{fields},{column} payload FROM {table} WHERE id=%s", key
+            f"SELECT id,filename,{fields},{column} payload FROM {table} WHERE id=%s", key
         ),
+        table,
     )
     check(
         rows
@@ -362,8 +387,8 @@ def download(
         404,
     )
     filename = quote(rows[0]["filename"], safe="")
-    return Response(
-        decode(rows[0]["payload"]),
+    return StreamingResponse(
+        download_chunks(decode(rows[0]["payload"])),
         media_type="application/octet-stream",
         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + filename},
     )

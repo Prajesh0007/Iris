@@ -4,17 +4,24 @@
   "type": "module",
   "scripts": {
     "setup": "sh setup.sh",
-    "dev": ".venv/bin/python -m uvicorn server:app --reload --reload-dir . --host 127.0.0.1 --port ${PORT:-3001}",
-    "start": ".venv/bin/python server.py",
-    "build": "npm run check",
-    "check": ".venv/bin/python -m compileall -q *.py && .venv/bin/python -m pip check",
+    "dev": "node manage.mjs dev",
+    "start": "node manage.mjs start",
+    "build": "node manage.mjs check",
+    "check": "node manage.mjs check",
     "test": "node --test integration.test.mjs",
-    "approve": ".venv/bin/python role.py",
-    "test:browser": "node --test browser.test.mjs"
+    "approve": "node manage.mjs approve",
+    "test:browser": "node --test browser.test.mjs",
+    "test:unit": "node manage.mjs test:unit",
+    "test:production": "node --test production.test.mjs",
+    "test:migration": "node --test migration.test.mjs",
+    "test:security": "node --test security.test.mjs",
+    "test:overload": "node --test overload.test.mjs",
+    "test:compatibility": "node --test compatibility.test.mjs",
+    "migrate": "node manage.mjs migrate"
   },
   "devDependencies": {
     "dotenv": "^17.2.3",
-    "mysql2": "^3.22.6",
+    "mysql2": "^3.27.0",
     "playwright-core": "^1.66.1"
   }
 }

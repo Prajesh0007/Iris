@@ -99,7 +99,7 @@ export default function Dashboard({
         </div>
         <div className="dash-art">
           <Suspense fallback={null}>
-            <IrisScene scrollDepth />
+            <IrisScene section="Overview" />
           </Suspense>
         </div>
       </section>

@@ -58,7 +58,8 @@ export default function GoogleLogin({
   complete: (result: { user?: User; pending?: boolean }) => void;
 }) {
   const target = useRef<HTMLDivElement>(null);
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState<boolean | undefined>();
+  const [configError, setConfigError] = useState(false);
   const [attempt, retry] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,7 +70,7 @@ export default function GoogleLogin({
       (r) => {
         if (active) setEnabled(r.enabled);
       },
-      () => {},
+      () => { if (active) setConfigError(true); },
     );
     return () => {
       active = false;
@@ -125,7 +126,18 @@ export default function GoogleLogin({
     };
   }, [enabled, attempt, role, link, linked]);
 
-  if (!enabled) return null;
+  if (!enabled) {
+    if (!link) return null;
+    return (
+      <small role="status">
+        {configError
+          ? "Could not check Google sign-in availability."
+          : enabled === undefined
+            ? "Checking available connections…"
+            : "Google sign-in is not enabled for this workspace."}
+      </small>
+    );
+  }
   if (linked) return <small role="status">Google account linked.</small>;
   return (
     <div className="google-control">

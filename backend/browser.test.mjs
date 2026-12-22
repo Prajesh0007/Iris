@@ -101,7 +101,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
     ["role.py", "teacher", "staff@example.org"],
     { env: { ...process.env, DB_NAME: database } },
   );
-  await teacher.page.locator(".switch button").last().click();
+  await teacher.page.getByRole("button", { name: "teacher", exact: true }).click();
   await teacher.fill("email", "staff@example.org");
   await teacher.fill("password", password);
   await teacher.click("Sign in");

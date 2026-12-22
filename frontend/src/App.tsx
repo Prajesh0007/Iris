@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   CheckCheck,
+  ShieldCheck,
 } from "lucide-react";
 import { api, ApiError, User } from "./api";
 import GoogleLogin from "./GoogleLogin";
@@ -23,6 +24,7 @@ import "./experience.css";
 import Dashboard from "./Dashboard";
 import WorkspaceMotion from "./WorkspaceMotion";
 import { Catalog, Results } from "./Assessments";
+import Administration, { invitationToken, TeacherInvitation } from "./Administration";
 const Campus = lazy(() => import("./Campus"));
 const IrisScene = lazy(() => import("./IrisScene"));
 const pages = {
@@ -63,7 +65,9 @@ function Auth({ done }: { done: (u: User) => void }) {
     [create, signup] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [show, reveal] = useState(false);
+    [show, reveal] = useState(false),
+    [invite, setInvite] = useState(invitationToken);
+  if (invite) return <TeacherInvitation token={invite} finish={() => { setInvite(null); choose("teacher"); }} />;
   return (
     <main className="access">
       <a className="skip-link" href="#sign-in">Skip to sign in</a>
@@ -107,7 +111,7 @@ function Auth({ done }: { done: (u: User) => void }) {
           </div>
           {!create && (
             <div className="switch">
-              {(["student", "teacher"] as const).map((r) => (
+              {(["student", "teacher", "admin"] as const).map((r) => (
                 <button
                   type="button"
                   key={r}
@@ -117,7 +121,7 @@ function Auth({ done }: { done: (u: User) => void }) {
                     setError("");
                   }}
                 >
-                  {r === "student" ? <GraduationCap /> : <BookOpen />}
+                  {r === "student" ? <GraduationCap /> : r === "teacher" ? <BookOpen /> : <ShieldCheck />}
                   {r}
                 </button>
               ))}
@@ -181,10 +185,10 @@ function Auth({ done }: { done: (u: User) => void }) {
                 : "New to Iris? Create a student account"}
             </button>
           ) : (
-            <small>Teacher access is granted by your administrator.</small>
+            <small>{role === "teacher" ? "Teacher access is granted by your administrator." : "Administrator access is created by the Iris operator."}</small>
           )}
         </form>
-        {!create && (
+        {!create && role !== "admin" && (
           <GoogleLogin
             key={role}
             role={role}
@@ -285,6 +289,13 @@ export default function App() {
         }}
       />
     );
+  const signOut = async () => {
+    await api("auth/logout", {});
+    window.dispatchEvent(new Event("signed-out"));
+    notifyTabs();
+  };
+  if (invitationToken()) return <main className="center stack"><h1>Teacher invitation</h1><p>Sign out of your current account before accepting this invitation.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
+  if (user.role === "admin") return <Administration user={user} signOut={signOut} />;
   const teacher = user.role === "teacher";
   const PageIcon = pages[page];
   return (

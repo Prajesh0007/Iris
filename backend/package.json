@@ -17,6 +17,7 @@
     "test:security": "node --test security.test.mjs",
     "test:overload": "node --test overload.test.mjs",
     "test:compatibility": "node --test compatibility.test.mjs",
+    "test:administration": "node --test administration.integration.test.mjs",
     "migrate": "node manage.mjs migrate"
   },
   "devDependencies": {

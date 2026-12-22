@@ -1,0 +1,168 @@
+"""Administrator-only account management and single-use teacher invitations."""
+import secrets
+from typing import Annotated, Literal
+
+import bcrypt
+from fastapi import APIRouter, Depends, Request
+from pydantic import Field
+
+from auth import Account, Email, auth_limit, address, digest
+from db import DB, Model, Title, check, uid
+from normalization import columns
+
+VERSION = "2026-12-administration-v1"
+router = APIRouter()
+
+
+def migrate(conn):
+    if conn.exec_driver_sql("SELECT version FROM schema_migrations WHERE version=%s", (VERSION,)).first():
+        return
+    conn.exec_driver_sql("INSERT IGNORE INTO roles VALUES ('admin','Account administrator')")
+    if "suspended" not in columns(conn, "users"):
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN suspended BOOLEAN NOT NULL DEFAULT FALSE")
+    charset, collation = conn.exec_driver_sql("""SELECT CHARACTER_SET_NAME,COLLATION_NAME
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='id'""").one()
+    if not all(value and value.replace("_", "").isalnum() for value in (charset, collation)):
+        raise RuntimeError("Invalid user identifier collation")
+    conn.exec_driver_sql(f"""CREATE TABLE IF NOT EXISTS teacher_invitations (
+      id CHAR(36) PRIMARY KEY,
+      email VARCHAR(255) NOT NULL UNIQUE,
+      token_digest CHAR(64) NOT NULL UNIQUE,
+      created_by VARCHAR(255) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      expires_at DATETIME NOT NULL,
+      accepted_at DATETIME,
+      revoked_at DATETIME,
+      INDEX(expires_at),
+      FOREIGN KEY(created_by) REFERENCES users(id)
+    ) DEFAULT CHARACTER SET {charset} COLLATE {collation}""")
+    conn.exec_driver_sql(f"""CREATE TABLE IF NOT EXISTS account_audit (
+      id CHAR(36) PRIMARY KEY,
+      actor_id VARCHAR(255) NOT NULL,
+      target_email VARCHAR(255) NOT NULL,
+      action VARCHAR(32) NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX(created_at),
+      FOREIGN KEY(actor_id) REFERENCES users(id)
+    ) DEFAULT CHARACTER SET {charset} COLLATE {collation}""")
+    conn.exec_driver_sql("INSERT INTO schema_migrations(version) VALUES(%s)", (VERSION,))
+
+
+def administrator(user: Account):
+    check(user["role"] == "admin", 403, "Administrator access required.")
+    return user
+
+
+Admin = Annotated[dict, Depends(administrator)]
+
+
+def audit(db, user, email, action):
+    db.run("INSERT INTO account_audit(id,actor_id,target_email,action,created_at) VALUES(%s,%s,%s,%s,UTC_TIMESTAMP())", uid(), user["id"], email, action)
+
+
+class Invite(Model):
+    email: Email
+
+
+class AcceptInvite(Invite):
+    token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]{43}$")
+    name: Title
+    password: str = Field(min_length=12, max_length=72)
+
+
+class AccountChange(Model):
+    action: Literal["approve", "suspend", "restore", "promote_teacher", "demote_student"]
+
+
+@router.get("/admin/accounts")
+def accounts(user: Admin, db: DB, search: str = "", page: int = 1):
+    check(1 <= page <= 10000 and len(search) <= 200, 400, "Invalid search.")
+    term = "%" + search.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+    condition = " WHERE (LOWER(name) LIKE %s ESCAPE '!' OR LOWER(email) LIKE %s ESCAPE '!')"
+    total = db.one("SELECT COUNT(*) total FROM users" + condition, term, term)["total"]
+    rows = db.all("SELECT id,name,email,role,approved,suspended,created_at FROM users" + condition + " ORDER BY created_at DESC,id LIMIT 50 OFFSET %s", term, term, (page-1)*50)
+    counts = db.one("""SELECT COUNT(*) total,
+        COALESCE(SUM(role='teacher' AND approved AND NOT suspended),0) teachers,
+        COALESCE(SUM(role='student' AND approved AND NOT suspended),0) students,
+        COALESCE(SUM(NOT approved AND NOT suspended),0) pending,
+        COALESCE(SUM(suspended),0) suspended FROM users""")
+    return {"accounts": rows, "total": total, "counts": counts}
+
+
+@router.get("/admin/invitations")
+def invitations(user: Admin, db: DB):
+    return db.all("""SELECT id,email,created_at,expires_at,accepted_at,revoked_at,
+        CASE WHEN revoked_at IS NOT NULL THEN 'Revoked' WHEN accepted_at IS NOT NULL THEN 'Accepted'
+             WHEN expires_at<=UTC_TIMESTAMP() THEN 'Expired' ELSE 'Pending' END status
+        FROM teacher_invitations ORDER BY created_at DESC,id LIMIT 100""")
+
+
+@router.get("/admin/audit")
+def audit_log(user: Admin, db: DB):
+    return db.all("""SELECT a.id,u.name actor,a.target_email,a.action,a.created_at
+        FROM account_audit a JOIN users u ON u.id=a.actor_id ORDER BY a.created_at DESC,a.id LIMIT 100""")
+
+
+@router.post("/admin/invitations", status_code=201)
+def invite(data: Invite, user: Admin, db: DB):
+    check(not db.one("SELECT id FROM users WHERE email=%s", data.email), 409,
+          "This account already exists. Manage its access in Accounts.")
+    token = secrets.token_urlsafe(32)
+    key = uid()
+    existing = db.one("SELECT id,accepted_at,revoked_at,expires_at>UTC_TIMESTAMP() active FROM teacher_invitations WHERE email=%s FOR UPDATE", data.email)
+    if existing:
+        check(existing["revoked_at"] or not existing["active"], 409, "An invitation is already active. Revoke it before issuing another.")
+        key = existing["id"]
+        db.run("""UPDATE teacher_invitations SET token_digest=%s,created_by=%s,created_at=UTC_TIMESTAMP(),
+            expires_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 72 HOUR),accepted_at=NULL,revoked_at=NULL WHERE id=%s""", digest(token), user["id"], key)
+    else:
+        db.run("""INSERT INTO teacher_invitations(id,email,token_digest,created_by,created_at,expires_at)
+            VALUES(%s,%s,%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 72 HOUR))""", key, data.email, digest(token), user["id"])
+    audit(db, user, data.email, "teacher_invited")
+    return {"id": key, "token": token}
+
+
+@router.post("/admin/invitations/{key}/revoke", status_code=204)
+def revoke(key: str, user: Admin, db: DB):
+    row = db.one("SELECT email FROM teacher_invitations WHERE id=%s AND accepted_at IS NULL AND revoked_at IS NULL FOR UPDATE", key)
+    check(row, 404, "Invitation is no longer available.")
+    db.run("UPDATE teacher_invitations SET revoked_at=UTC_TIMESTAMP() WHERE id=%s", key)
+    audit(db, user, row["email"], "invitation_revoked")
+
+
+@router.post("/auth/teacher-invitation", status_code=201)
+def accept(data: AcceptInvite, request: Request, db: DB):
+    auth_limit("teacher-invitation", address(request), 10)
+    check(len(data.password.encode()) <= 72, 400, "Use at most 72 bytes.")
+    row = db.one("""SELECT id,email,created_by FROM teacher_invitations WHERE token_digest=%s AND email=%s
+        AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>UTC_TIMESTAMP() FOR UPDATE""", digest(data.token), data.email)
+    check(row, 400, "This invitation is invalid, expired or already used.")
+    check(not db.one("SELECT id FROM users WHERE email=%s", row["email"]), 409, "An account already exists. Contact your administrator.")
+    hashed = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
+    db.run("INSERT INTO users(id,name,email,password_hash,role,approved) VALUES(%s,%s,%s,%s,'teacher',FALSE)", uid(), data.name, row["email"], hashed)
+    db.run("UPDATE teacher_invitations SET accepted_at=UTC_TIMESTAMP() WHERE id=%s", row["id"])
+    return {"pending": True}
+
+
+@router.post("/admin/accounts/{key}", status_code=204)
+def change_account(key: str, data: AccountChange, user: Admin, db: DB):
+    target = db.one("SELECT email,role,approved,suspended FROM users WHERE id=%s FOR UPDATE", key)
+    check(target, 404, "Account not found.")
+    check(target["role"] != "admin", 403, "Administrator access can only be changed by the operator.")
+    action = data.action
+    if action == "approve":
+        check(not target["suspended"] and not target["approved"], 409, "Account cannot be approved in its current state.")
+        db.run("UPDATE users SET approved=TRUE WHERE id=%s", key)
+    elif action == "suspend":
+        check(not target["suspended"], 409, "Account is already suspended.")
+        db.run("UPDATE users SET suspended=TRUE WHERE id=%s", key)
+    elif action == "restore":
+        check(target["suspended"], 409, "Account is not suspended.")
+        db.run("UPDATE users SET suspended=FALSE WHERE id=%s", key)
+    else:
+        check(not target["suspended"], 409, "Restore this account before changing its role.")
+        new_role = "teacher" if action == "promote_teacher" else "student"
+        check(target["role"] != new_role, 409, "This role is already assigned.")
+        db.run("UPDATE users SET role=%s,approved=TRUE WHERE id=%s", new_role, key)
+    db.run("DELETE FROM sessions WHERE user_id=%s", key)
+    audit(db, user, target["email"], action)

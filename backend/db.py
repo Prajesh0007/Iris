@@ -117,6 +117,7 @@ def require_database_configuration(dialect, connection_record, args, kwargs):
 
 
 def migrate():
+    from administration import migrate as migrate_administration
     from normalization import normalize
 
     with engine.connect() as conn:
@@ -132,6 +133,7 @@ def migrate():
                         if exc.orig.args[0] not in (1060, 1061):
                             raise
             normalize(conn)
+            migrate_administration(conn)
             conn.commit()
         except Exception:
             conn.rollback()

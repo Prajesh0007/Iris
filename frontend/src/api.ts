@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-export type User = { name: string; email: string; role: "student" | "teacher" };
+export type User = { id: string; name: string; email: string; role: "student" | "teacher" | "admin" };
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

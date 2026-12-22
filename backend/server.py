@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+import administration
 import assessments
 import auth
 import campus
@@ -63,7 +64,7 @@ app = FastAPI(
     openapi_url=None,
     redirect_slashes=False,
 )
-for routes in (auth.router, google_login.router, assessments.router, campus.router):
+for routes in (auth.router, google_login.router, assessments.router, campus.router, administration.router):
     app.include_router(routes, prefix="/api")
 
 
@@ -115,6 +116,11 @@ def health():
         check(version, 503, "The Iris database migration is required.")
         connection.exec_driver_sql("SELECT class_id FROM exams_class_targets LIMIT 0")
         connection.exec_driver_sql("SELECT response FROM attempt_answers LIMIT 0")
+        version = connection.exec_driver_sql("SELECT version FROM schema_migrations WHERE version=%s", (administration.VERSION,)).scalar()
+        check(version, 503, "The Iris account administration migration is required.")
+        connection.exec_driver_sql("SELECT suspended FROM users LIMIT 0")
+        connection.exec_driver_sql("SELECT id FROM teacher_invitations LIMIT 0")
+        connection.exec_driver_sql("SELECT id FROM account_audit LIMIT 0")
     return {"status": "ok"}
 
 

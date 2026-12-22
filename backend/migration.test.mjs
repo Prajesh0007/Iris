@@ -57,8 +57,9 @@ test("Legacy migration preserves data and enforces new relations", async (t) => 
     assert.equal(flag.question_id,ids.question);
     const [[correct]] = await db.execute("SELECT position FROM assessment_correct_options WHERE question_id=?", [ids.question]);
     assert.equal(correct.position,0);
-    const [[marker]] = await db.query("SELECT COUNT(*) AS count FROM schema_migrations");
-    assert.equal(marker.count,1);
+    const [markers] = await db.query("SELECT version FROM schema_migrations ORDER BY version");
+    assert.ok(markers.some((row) => row.version === "2026-12-normalized-v1"));
+    assert.ok(markers.some((row) => row.version === "2026-12-administration-v1"));
   }
   await assertPreserved();
   execFileSync(pythonExecutable, ["-B","-c","from db import migrate; migrate()"], {env:isolatedEnvironment});

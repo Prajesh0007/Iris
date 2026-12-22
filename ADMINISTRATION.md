@@ -1,0 +1,49 @@
+# Iris account administration
+
+## Roles
+
+| Role | Access |
+| --- | --- |
+| Administrator | Account search and management, teacher invitations, approval, suspension, restoration, role changes between student and teacher, recent account audit history. |
+| Teacher | Existing teacher workspace and assessment and class operations. |
+| Student | Existing student workspace and assigned learning activities. |
+
+The server enforces these roles independently of the frontend. Existing academic routes reject administrator sessions. Public registration only creates a student account. Admin privileges are assigned through the operator command, outside the public account flow.
+
+## Initial setup
+
+After reviewing and merging these changes, run the database migration once using the approved migration identity. This creates two tables, adds the administrator role, and adds an account suspension field without deleting existing records.
+
+```powershell
+cd backend
+npm run migrate
+```
+
+Set `IRIS_ADMIN_SETUP_KEY` as a Production Secret environment variable in Vercel before deploying. Generate a unique random value of at least 32 characters in a password manager and keep it private. This is an operator credential, not an invitation link.
+
+After the database migration and deployment are complete, visit `https://<your-Iris-domain>/admin/setup`. Enter the key, your name, your verified institutional email and a new password. This creates the first administrator account. The setup endpoint closes permanently when an administrator exists, including across concurrent deployment instances. Visit `https://<your-Iris-domain>/admin` to sign in. Remove the setup secret from the Vercel project and redeploy after setup. [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
+
+The setup form is disabled when the secret is absent. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
+
+## How an educator creates an account
+
+1. The administrator signs in, verifies the educator's institutional identity and opens **Invitations**.
+2. Enter the teacher's email and create the invitation. Copy the private link and send it to the verified address through your trusted communication channel. Email delivery is manual because no mail provider is configured.
+3. The teacher opens the link, enters the invited email address and chooses a password.
+4. The teacher appears under **Accounts** as Pending. The administrator selects **Approve** and confirms.
+5. The teacher signs in using the **Teacher** option and the password created in step 3.
+
+Invitations expire in 72 hours, are bound to the email, can be revoked, and are single-use. Only a SHA-256 digest of the high-entropy token is stored. Pending teacher accounts cannot sign in. An already registered student can be promoted directly from Accounts after verification. Changes to account access revoke existing sessions. Administrators can suspend and restore non-admin accounts. Audit history records invitation creation, revocation and role/access changes.
+
+## Verification and rollout
+
+Run the existing test suite and the new administration integration test using an isolated local test database. The harness creates a random disposable schema.
+
+```powershell
+cd backend
+npm run test:unit
+npm run test:administration
+npm test
+```
+
+The migration must succeed before deploying this updated backend to Vercel. Verify the hosted provider supports the migration, health route, invitation redemption, role isolation, account approval and session revocation in an isolated preview first. The migration is additive and does not seed demo educators, students or credentials.

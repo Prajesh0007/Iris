@@ -95,7 +95,7 @@ def verify_claims(data, request, db):
 def login(data: Credential, request: Request, response: Response, db: DB):
     subject, email, name = verify_claims(data, request, db)
     user = db.one(
-        "SELECT u.id,u.email,u.name,u.role,u.approved FROM google_identities g JOIN users u ON u.id=g.user_id WHERE g.subject=%s FOR UPDATE",
+        "SELECT u.id,u.email,u.name,u.role,u.approved,u.suspended FROM google_identities g JOIN users u ON u.id=g.user_id WHERE g.subject=%s FOR UPDATE",
         subject,
     )
     if user is None:
@@ -125,6 +125,7 @@ def login(data: Credential, request: Request, response: Response, db: DB):
         db.run("INSERT INTO google_identities VALUES(%s,%s)", subject, user["id"])
     check(user["role"] == data.role, 403, "Choose the role assigned to this account.")
     response.delete_cookie("iris_google_nonce", **cookie_options)
+    check(not user.get("suspended"), 403, "Your account is suspended. Contact your administrator.")
     if not allowed(user):
         return {"pending": True}
     return session(db, user, response, request)

@@ -21,7 +21,7 @@ dummy = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt())
 class Login(Model):
     email: Email
     password: str = Field(min_length=1, max_length=72)
-    role: Literal["teacher", "student"]
+    role: Literal["teacher", "student", "admin"]
 
 
 class Register(Login):
@@ -102,7 +102,7 @@ def public(user):
 
 
 def allowed(user):
-    return user["approved"] or (user["role"] == "student" and not approval)
+    return not user.get("suspended", False) and (user["approved"] or (user["role"] == "student" and not approval))
 
 
 def session(db, user, response, request):
@@ -148,7 +148,7 @@ def register(data: Register, db: DB, response: Response, request: Request):
 def login(data: Login, db: DB, response: Response, request: Request):
     bucket = auth_limit("email", data.email, 8)
     user = db.one(
-        "SELECT id,name,email,role,password_hash,approved FROM users WHERE email=%s",
+        "SELECT id,name,email,role,password_hash,approved,suspended FROM users WHERE email=%s",
         data.email,
     )
     try:
@@ -165,10 +165,11 @@ def login(data: Login, db: DB, response: Response, request: Request):
     )
     # Serialize session issuance with administrator role changes.
     current_user = db.one(
-        "SELECT id,name,email,role,password_hash,approved FROM users WHERE id=%s FOR UPDATE",
+        "SELECT id,name,email,role,password_hash,approved,suspended FROM users WHERE id=%s FOR UPDATE",
         user["id"],
     )
     check(current_user == user, 401, "Account changed. Please sign in again.")
+    check(not user["suspended"], 403, "Your account is suspended. Contact your administrator.")
     check(allowed(user), 403, "Ask an administrator to approve your account.")
     result = session(db, user, response, request)
     release_login_limit(bucket)
@@ -180,11 +181,11 @@ def current(request: Request, db: DB):
     token = request.cookies.get("iris_session", "")
     check(len(token) == 64, 401, "Please sign in.")
     user = db.one(
-        "SELECT u.id,u.name,u.email,u.role,u.approved FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.digest=%s AND s.expires>NOW()",
+        "SELECT u.id,u.name,u.email,u.role,u.approved,u.suspended FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.digest=%s AND s.expires>NOW()",
         digest(token),
     )
     check(
-        user and user["role"] in ("student", "teacher") and allowed(user),
+        user and user["role"] in ("student", "teacher", "admin") and allowed(user),
         401,
         "Please sign in.",
     )
@@ -192,7 +193,15 @@ def current(request: Request, db: DB):
     return public(user)
 
 
-User = Annotated[dict, Depends(current)]
+Account = Annotated[dict, Depends(current)]
+
+
+def academic_account(user: Account):
+    check(user["role"] in ("student", "teacher"), 403, "Academic account required.")
+    return user
+
+
+User = Annotated[dict, Depends(academic_account)]
 
 
 def teacher(user: User):
@@ -210,7 +219,7 @@ Student = Annotated[dict, Depends(student)]
 
 
 @router.get("/me")
-def me(user: User):
+def me(user: Account):
     return {"user": user}
 
 

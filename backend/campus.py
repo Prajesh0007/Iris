@@ -23,7 +23,7 @@ class Group(Model):
 def classes(user: User, db: DB):
     if user["role"] == "student":
         return db.all(
-            "SELECT id,name FROM classes WHERE JSON_CONTAINS(students,JSON_OBJECT('email',%s)) ORDER BY name",
+            "SELECT c.id,c.name FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s ORDER BY c.name",
             user["email"],
         )
     return [
@@ -34,13 +34,19 @@ def classes(user: User, db: DB):
 
 @router.post("/classes", status_code=201)
 def create_group(data: Group, user: Teacher, db: DB):
+    key = uid()
+    emails = list(dict.fromkeys(data.students))
     db.run(
         "INSERT INTO classes(id,name,students) VALUES(%s,%s,%s)",
-        uid(),
+        key,
         data.name,
-        dumps([{"email": e} for e in dict.fromkeys(data.students)]),
+        dumps([{"email": e} for e in emails]),
     )
-    return {"ok": True}
+    db.conn.exec_driver_sql(
+        "INSERT INTO class_members(class_id,email) VALUES (%s,%s)",
+        [(key, email) for email in emails],
+    )
+    return {"ok": True, "id": key}
 
 
 def scoped(db, user, sql):
@@ -71,7 +77,12 @@ class Roll(Model):
 def record(data: Roll, user: Teacher, db: DB):
     group = db.one("SELECT students FROM classes WHERE id=%s FOR UPDATE", data.classId)
     check(group, 404)
-    members = {s["email"] for s in parse(group["students"])}
+    members = {
+        row["email"]
+        for row in db.all(
+            "SELECT email FROM class_members WHERE class_id=%s", data.classId
+        )
+    }
     present = set(data.present)
     check(present <= members)
     db.run(
@@ -128,7 +139,7 @@ def visible(db, user, rows):
     if user["role"] == "teacher":
         return rows
     groups = db.all(
-        "SELECT id,department,year FROM classes WHERE JSON_CONTAINS(students,JSON_OBJECT('email',%s))",
+        "SELECT c.id,c.department,c.year FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s",
         user["email"],
     )
 

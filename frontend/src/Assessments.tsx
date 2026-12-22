@@ -1,3 +1,5 @@
+import { persistAttemptDraft, recoverAttemptDraft } from "./attemptDraft";
+import type { Answer, AttemptWork } from "./attemptDraft";
 import { AnimatedNumber } from "./vendor/skiper/AnimatedNumber";
 import { useEffect, useState, useRef } from "react";
 import {
@@ -11,9 +13,10 @@ import {
   MessagesSquare,
   Printer,
   Check,
+  Flag,
 } from "lucide-react";
 import { api, useData, when } from "./api";
-import { Composer } from "./Composer";
+import { Composer, questionTypes } from "./Composer";
 type Kind = "interview" | "exam";
 type Entry = {
   id: string;
@@ -27,6 +30,7 @@ type Entry = {
   durationMinutes: number;
   finished: number;
   deadline: number;
+  publicationState: "draft" | "published";
 };
 type Question = {
   id: string;
@@ -35,10 +39,18 @@ type Question = {
   points: number;
   options?: string[];
 };
+const isAutomatic = (type: string) =>
+  ["mcq", "multiple", "exact"].includes(type);
+const answered = (value: Answer | undefined) =>
+  Array.isArray(value)
+    ? value.length > 0
+    : String(value ?? "").trim().length > 0;
 type Attempt = {
   id: string;
   questions: Question[];
-  answers: Record<string, string | number>;
+  answers: Record<string, Answer>;
+  reviewFlags?: string[];
+  revision?: number;
   remaining: number;
 };
 export function Catalog({
@@ -59,20 +71,29 @@ export function Catalog({
     [query, search] = useState(""),
     [failure, fail] = useState(""),
     [busy, wait] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; data: any }>();
+  const [filter, setFilter] = useState("all");
   const list = data?.filter(
     (e) =>
       e.kind === kind &&
+      (filter === "all" ||
+        (filter === "submitted"
+          ? Boolean(e.finished)
+          : e.publicationState === filter && !e.finished)) &&
       (e.title + " " + e.subject).toLowerCase().includes(query.toLowerCase()),
   );
   const Icon = kind === "exam" ? FileText : MessagesSquare;
   if (entry && attempt)
     return <Session entry={entry} attempt={attempt} results={results} />;
-  if (compose)
+  if (compose || editing)
     return (
       <Composer
         kind={kind}
+        id={editing?.id}
+        initial={editing?.data}
         close={() => {
           edit(false);
+          setEditing(undefined);
           lock(false);
           reload();
         }}
@@ -90,6 +111,20 @@ export function Catalog({
             onChange={(e) => search(e.target.value)}
           />
         </label>
+        <select
+          className="catalog-filter"
+          aria-label="Filter by status"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        >
+          <option value="all">All statuses</option>
+          <option value="published">Published</option>
+          {teacher ? (
+            <option value="draft">Draft</option>
+          ) : (
+            <option value="submitted">Submitted</option>
+          )}
+        </select>
         <button title="Refresh" aria-label="Refresh" onClick={reload}>
           <RefreshCw />
         </button>
@@ -129,13 +164,15 @@ export function Catalog({
               <div className="row">
                 <span className="pill">{e.subject}</span>
                 <small>
-                  {e.finished
-                    ? "Submitted"
-                    : e.deadline
-                      ? "In progress"
-                      : Date.parse(e.startTime) > Date.now()
-                        ? "Scheduled"
-                        : "Open"}
+                  {e.publicationState === "draft"
+                    ? "Draft"
+                    : e.finished
+                      ? "Submitted"
+                      : e.deadline
+                        ? "In progress"
+                        : Date.parse(e.startTime) > Date.now()
+                          ? "Scheduled"
+                          : "Open"}
                 </small>
               </div>
               <h2>{e.title}</h2>
@@ -182,7 +219,14 @@ export function Catalog({
               {entry.durationMinutes} minutes · {entry.count} questions
             </strong>
             {teacher ? (
-              <Preview id={entry.id} />
+              <Preview
+                id={entry.id}
+                edit={(data) => {
+                  setEditing({ id: entry.id, data });
+                  select(undefined);
+                  lock(true);
+                }}
+              />
             ) : (
               <p>
                 One attempt. The timer keeps running if you leave. At the
@@ -196,26 +240,47 @@ export function Catalog({
                 Close
               </button>
               {teacher ? (
-                <button
-                  className="danger"
-                  onClick={async () => {
-                    if (
-                      !confirm(
-                        "Archive this assessment? Existing results will remain available.",
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      wait(true);
+                      try {
+                        await api("exams/" + entry.id + "/duplicate", {});
+                        select(undefined);
+                        setFilter("all");
+                        reload();
+                      } catch (error) {
+                        fail(error.message);
+                      } finally {
+                        wait(false);
+                      }
+                    }}
+                  >
+                    Duplicate as draft
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (
+                        !confirm(
+                          "Archive this assessment? Existing results will remain available.",
+                        )
                       )
-                    )
-                      return;
-                    try {
-                      await api("exams/" + entry.id, {}, "DELETE");
-                      select(undefined);
-                      reload();
-                    } catch (e) {
-                      fail(e.message);
-                    }
-                  }}
-                >
-                  Archive
-                </button>
+                        return;
+                      try {
+                        await api("exams/" + entry.id, {}, "DELETE");
+                        select(undefined);
+                        reload();
+                      } catch (e) {
+                        fail(e.message);
+                      }
+                    }}
+                  >
+                    Archive
+                  </button>
+                </>
               ) : (
                 <button
                   className="primary"
@@ -243,7 +308,7 @@ export function Catalog({
     </>
   );
 }
-function Preview({ id }: { id: string }) {
+function Preview({ id, edit }: { id: string; edit: (data: any) => void }) {
   const { data, error } = useData<any>("exams/" + id);
   const progress = useData("exams/" + id + "/progress");
   return (
@@ -270,15 +335,28 @@ function Preview({ id }: { id: string }) {
           </small>
         </div>
       ))}
-      <strong>Answer key</strong>
+      <div className="row">
+        <strong>Answer key</strong>
+        {data?.editable && (
+          <button onClick={() => edit(data)}>Edit assessment</button>
+        )}
+        {data && !data.editable && (
+          <small>Duplicate to edit after the first attempt.</small>
+        )}
+      </div>
       {data?.questions.map((q: any, i: number) => (
         <div key={q.id}>
           <b>
             {i + 1}. {q.questionText}
           </b>
           <p>
-            {q.type} · {q.points} pts{" "}
-            {q.options && "· Key: " + q.options[q.correctOptionIndex]}
+            {questionTypes[q.type]} · {q.points} pts{" "}
+            {q.options &&
+              "· Key: " +
+                (q.correctOptionIndexes ?? [q.correctOptionIndex])
+                  .map((index) => q.options[index])
+                  .join(", ")}
+            {q.exactAnswer && "· Key: " + q.exactAnswer}
           </p>
         </div>
       ))}
@@ -294,41 +372,87 @@ function Session({
   attempt: Attempt;
   results: () => void;
 }) {
-  const [index, move] = useState(0),
-    [answers, update] = useState(attempt.answers),
-    [status, say] = useState("Saved"),
-    [busy, wait] = useState(false),
-    [error, fail] = useState("");
+  const [server] = useState<AttemptWork>(() => ({
+    answers: attempt.answers,
+    flags: attempt.reviewFlags ?? [],
+  }));
+  const [recovery] = useState(() =>
+    recoverAttemptDraft(
+      attempt.id,
+      server,
+      attempt.questions.map((question) => question.id),
+    ),
+  );
+  const [work, setWork] = useState(recovery.work);
+  const { answers, flags } = work;
+  const [index, move] = useState(0);
+  const [status, say] = useState(
+    recovery.work === server ? "Saved" : "Restored from this tab. Saving…",
+  );
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
   const [deadline] = useState(() => Date.now() + attempt.remaining);
   const [seconds, tick] = useState(Math.ceil(attempt.remaining / 1000));
-  const latest = useRef(answers);
-  latest.current = answers;
-  const queue = useRef(Promise.resolve()),
-    submitted = useRef(false);
-  const { questions } = attempt,
-    q = questions[index];
-  const count = questions.filter((p) =>
-    String(answers[p.id] ?? "").trim(),
-  ).length;
+  const latest = useRef(work);
+  const saved = useRef(server);
+  const revision = useRef(attempt.revision);
+  const queue = useRef(Promise.resolve());
+  const submitted = useRef(false);
+  const finished = useRef(false);
+  const { questions } = attempt;
+  const q = questions[index];
+  const count = questions.filter((p) => answered(answers[p.id])).length;
+
+  function changeWork(next: AttemptWork) {
+    latest.current = next;
+    const stored = persistAttemptDraft(attempt.id, saved.current, next);
+    setWork(next);
+    say(stored ? "Saving…" : "Saving… Keep this tab open.");
+  }
+
   function send(final: boolean) {
-    if (submitted.current) return;
+    if (submitted.current || finished.current) return;
     if (final) {
       submitted.current = true;
       wait(true);
     }
+    const snapshot = latest.current;
     const path = "attempts/" + attempt.id + (final ? "/submit" : "/save");
     queue.current = queue.current.then(async () => {
+      if (
+        finished.current ||
+        (!final && (latest.current !== snapshot || saved.current === snapshot))
+      )
+        return;
       try {
-        const r = await api(path, { answers });
-        if (r.finished) {
+        const result = await api<{ finished: boolean; revision: number }>(
+          path,
+          {
+            answers: snapshot.answers,
+            reviewFlags: snapshot.flags,
+            revision: revision.current,
+          },
+          "POST",
+          AbortSignal.timeout(8000),
+        );
+        if (result.finished) {
+          finished.current = true;
+          persistAttemptDraft(attempt.id, snapshot, snapshot);
           results();
           return;
         }
-        if (latest.current === answers) say("Saved");
-        fail("");
-      } catch (e) {
-        fail(e.message);
-        say("Not saved");
+        revision.current = result.revision;
+        saved.current = snapshot;
+        persistAttemptDraft(attempt.id, snapshot, latest.current);
+        if (latest.current === snapshot) {
+          say("Saved");
+          fail("");
+        }
+      } catch (error) {
+        if (final || latest.current === snapshot) {
+          fail(error.message);
+          say("Not saved to Iris");
+        }
         if (final) {
           submitted.current = false;
           wait(false);
@@ -336,40 +460,53 @@ function Session({
       }
     });
   }
+
   useEffect(() => {
     const timer = setInterval(
       () => tick(Math.max(0, Math.ceil((deadline - Date.now()) / 1000))),
       500,
     );
     return () => clearInterval(timer);
-  }, []);
+  }, [deadline]);
   useEffect(() => {
     if (seconds === 0) send(true);
   }, [seconds]);
   useEffect(() => {
-    if (answers === attempt.answers) return;
+    if (work === saved.current) {
+      persistAttemptDraft(attempt.id, work, work);
+      return;
+    }
     const timeout = setTimeout(() => send(false), 450);
-    const flush = () => {
-      if (document.hidden) send(false);
+    const flush = () => send(false);
+    const onVisibility = () => {
+      if (document.hidden) flush();
     };
-    document.addEventListener("visibilitychange", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", flush);
     return () => {
       clearTimeout(timeout);
-      document.removeEventListener("visibilitychange", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", flush);
     };
-  }, [answers]);
+  }, [work]);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
+      if (finished.current || latest.current === saved.current) return;
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  function answer(value: string | number) {
-    update({ ...answers, [q.id]: value });
-    say("Saving…");
+  function answer(value: Answer) {
+    changeWork({
+      ...latest.current,
+      answers: { ...latest.current.answers, [q.id]: value },
+    });
   }
+  const selection = Array.isArray(answers[q.id])
+    ? (answers[q.id] as number[])
+    : [];
   return (
     <div className="stack">
       <div className="row">
@@ -386,6 +523,12 @@ function Session({
         </small>
         <small aria-live="polite">{status}</small>
       </div>
+      {recovery.conflict && (
+        <p role="status">
+          Some responses changed in another tab. Review the server’s answers
+          before submitting.
+        </p>
+      )}
       {error && (
         <div role="alert">
           {error}{" "}
@@ -395,24 +538,48 @@ function Session({
         </div>
       )}
       <div className="exam">
-        <div className="panel stack">
+        <div className="panel stack question-screen" key={q.id}>
           <small>
             Question {index + 1} · {q.points} pts
           </small>
           <h2>{q.questionText}</h2>
           <fieldset disabled={busy || seconds === 0} className="stack">
-            {q.type === "mcq" ? (
+            {q.type === "multiple" && (
+              <small>Choose all applicable options.</small>
+            )}
+            {q.type === "mcq" || q.type === "multiple" ? (
               q.options?.map((o, i) => (
                 <label className="option" key={i}>
                   <input
-                    type="radio"
+                    type={q.type === "multiple" ? "checkbox" : "radio"}
                     name={q.id}
-                    checked={answers[q.id] === i}
-                    onChange={() => answer(i)}
+                    checked={
+                      q.type === "multiple"
+                        ? selection.includes(i)
+                        : answers[q.id] === i
+                    }
+                    onChange={(e) =>
+                      answer(
+                        q.type === "mcq"
+                          ? i
+                          : e.target.checked
+                            ? [...selection, i]
+                            : selection.filter((n) => n !== i),
+                      )
+                    }
                   />
                   {o}
                 </label>
               ))
+            ) : q.type === "exact" ? (
+              <label>
+                Short answer
+                <input
+                  maxLength={200}
+                  value={String(answers[q.id] ?? "")}
+                  onChange={(e) => answer(e.target.value)}
+                />
+              </label>
             ) : (
               <label>
                 {q.type === "coding"
@@ -423,12 +590,30 @@ function Session({
                   rows={12}
                   maxLength={12000}
                   spellCheck={q.type !== "coding"}
-                  value={answers[q.id] ?? ""}
+                  value={String(answers[q.id] ?? "")}
                   onChange={(e) => answer(e.target.value)}
                 />
               </label>
             )}
           </fieldset>
+          <div className="row">
+            <button
+              disabled={busy || seconds === 0}
+              aria-pressed={flags.includes(q.id)}
+              onClick={() => {
+                const current = latest.current;
+                changeWork({
+                  ...current,
+                  flags: current.flags.includes(q.id)
+                    ? current.flags.filter((id) => id !== q.id)
+                    : [...current.flags, q.id],
+                });
+              }}
+            >
+              <Flag />
+              {flags.includes(q.id) ? "Remove review mark" : "Mark for review"}
+            </button>
+          </div>
           <div className="row">
             <button disabled={!index} onClick={() => move(index - 1)}>
               <ArrowLeft />
@@ -449,7 +634,16 @@ function Session({
               <button
                 key={p.id}
                 aria-pressed={index === i}
-                className={String(answers[p.id] ?? "").trim() ? "answered" : ""}
+                className={
+                  (answered(answers[p.id]) ? "answered " : "") +
+                  (flags.includes(p.id) ? "review-mark" : "")
+                }
+                aria-label={
+                  "Question " +
+                  (i + 1) +
+                  (answered(answers[p.id]) ? ", answered" : ", unanswered") +
+                  (flags.includes(p.id) ? ", marked for review" : "")
+                }
                 onClick={() => move(i)}
               >
                 {i + 1}
@@ -580,7 +774,7 @@ function Review({ item, teacher, back }: any) {
         try {
           await api("submissions/" + item.id + "/review", {
             points: data.map((q, i) =>
-              q.type === "mcq" ? q.earned : Number(f.get(String(i))),
+              isAutomatic(q.type) ? q.earned : Number(f.get(String(i))),
             ),
             feedback: f.get("feedback"),
           });
@@ -604,13 +798,30 @@ function Review({ item, teacher, back }: any) {
       <p>
         {item.name} · {item.email} · {item.status}
       </p>
+      {item.status === "Graded" && item.maximum > 0 && (
+        <strong className="pill">
+          {item.score} / {item.maximum} ·{" "}
+          {item.score * 100 >= item.passPercent * item.maximum
+            ? "Passed"
+            : "Below pass threshold"}
+        </strong>
+      )}
       {data?.map((q, i) => (
         <section className="panel stack" key={i}>
           <b>
             {i + 1}. {q.question}
           </b>
           <pre>{q.answer || "No response"}</pre>
-          {teacher && q.type !== "mcq" ? (
+          {typeof q.correct === "boolean" && (
+            <small>
+              {q.correct
+                ? "Correct"
+                : q.earned > 0
+                  ? "Partial credit"
+                  : "Incorrect"}
+            </small>
+          )}
+          {teacher && !isAutomatic(q.type) ? (
             <label>
               Points out of {q.points}
               <input

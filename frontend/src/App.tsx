@@ -16,14 +16,17 @@ import {
   EyeOff,
   CheckCheck,
 } from "lucide-react";
-import { api, User } from "./api";
+import { api, ApiError, User } from "./api";
 import { RadialGlowButton } from "./vendor/vengeance/RadialGlowButton";
 import GoogleLogin from "./GoogleLogin";
 import { LandingHero, WorkspaceGuide } from "./Landing";
 import "./experience.css";
+import Dashboard from "./Dashboard";
+import WorkspaceMotion from "./WorkspaceMotion";
 import { Catalog, Results } from "./Assessments";
 const Campus = lazy(() => import("./Campus"));
 const pages = {
+  Overview: LayoutGrid,
   Exams: LayoutGrid,
   Interviews: MessagesSquare,
   Results: CheckCheck,
@@ -187,21 +190,28 @@ function Auth({ done }: { done: (u: User) => void }) {
 }
 function notifyTabs() {
   // Only share a change signal. Session credentials remain in the HttpOnly cookie.
-  localStorage.setItem("iris-session-change", String(Date.now()));
+  try {
+    localStorage.setItem("iris-session-change", String(Date.now()));
+  } catch {
+    // Storage restrictions should not interrupt sign-in or sign-out.
+  }
 }
 export default function App() {
   const [user, set] = useState<User | null>(),
-    [page, go] = useState<Page>("Exams"),
+    [page, go] = useState<Page>("Overview"),
     [locked, lock] = useState(false),
     [error, message] = useState("");
   const [connections, showConnections] = useState(false);
+  const [sessionError, setSessionError] = useState("");
+  const [sessionCheck, retrySession] = useState(0);
   useEffect(() => {
     let active = true;
     const reset = () => {
       active = false;
       message("");
+      setSessionError("");
       set(null);
-      go("Exams");
+      go("Overview");
       lock(false);
       showConnections(false);
     };
@@ -214,12 +224,19 @@ export default function App() {
     }
     window.addEventListener("storage", onChange);
     window.addEventListener("pageshow", onRestore);
-    api("auth/me").then(
+    api<{ user: User }>(
+      "auth/me",
+      undefined,
+      "GET",
+      AbortSignal.timeout(10000),
+    ).then(
       (r) => {
         if (active) set(r.user);
       },
-      () => {
-        if (active) reset();
+      (error: Error) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 401) reset();
+        else setSessionError(error.message);
       },
     );
     return () => {
@@ -228,7 +245,22 @@ export default function App() {
       window.removeEventListener("storage", onChange);
       window.removeEventListener("pageshow", onRestore);
     };
-  }, []);
+  }, [sessionCheck]);
+  if (user === undefined && sessionError)
+    return (
+      <main className="center stack">
+        <h1>Couldn’t check your session</h1>
+        <p role="alert">{sessionError}</p>
+        <button
+          onClick={() => {
+            setSessionError("");
+            retrySession((check) => check + 1);
+          }}
+        >
+          Retry connection
+        </button>
+      </main>
+    );
   if (user === undefined) return <div className="center">Opening Iris…</div>;
   if (!user)
     return (
@@ -305,8 +337,10 @@ export default function App() {
             </header>
           )}
           <Suspense fallback={<p>Loading…</p>}>
-            <div className="view-surface" key={page}>
-              {page === "Exams" || page === "Interviews" ? (
+            <WorkspaceMotion key={page} enabled={!locked}>
+              {page === "Overview" ? (
+                <Dashboard user={user} go={go} />
+              ) : page === "Exams" || page === "Interviews" ? (
                 <Catalog
                   key={page}
                   kind={page === "Exams" ? "exam" : "interview"}
@@ -320,9 +354,11 @@ export default function App() {
               ) : page === "Results" ? (
                 <Results teacher={teacher} />
               ) : (
-                <Campus key={page} page={page} teacher={teacher} />
+                <div className="campus-surface">
+                  <Campus key={page} page={page} teacher={teacher} />
+                </div>
               )}
-            </div>
+            </WorkspaceMotion>
           </Suspense>
         </div>
       </main>

@@ -129,15 +129,44 @@ export default function Campus({
   const [adding, show] = useState(false),
     [failure, fail] = useState(""),
     [busy, wait] = useState(false);
+  const [query, search] = useState("");
   const tasks = page === "Assignments",
     notes = page === "Library",
     events = page === "Calendar",
     classes = page === "Classes",
     roll = page === "Attendance";
   const submissions = useData(tasks ? "task-submissions" : "");
+  const term = query.trim().toLowerCase();
+  const visible = data?.filter(
+    (r) =>
+      [
+        r.title,
+        r.name,
+        r.email,
+        r.description,
+        r.date,
+        r.filename,
+        r.status,
+      ].some((value) =>
+        String(value ?? "")
+          .toLowerCase()
+          .includes(term),
+      ) ||
+      r.students?.some((member) => member.email.toLowerCase().includes(term)),
+  );
+
   return (
     <div className="stack">
       <div className="tools">
+        <label className="search">
+          Search {page.toLowerCase()}
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            placeholder="Filter records"
+          />
+        </label>
         <button
           onClick={() => {
             reload();
@@ -286,7 +315,10 @@ export default function Campus({
           </p>
         </div>
       )}
-      {data?.map((r) => (
+      {term && data?.length > 0 && visible?.length === 0 && (
+        <p>No matching records.</p>
+      )}
+      {visible?.map((r) => (
         <section className="panel stack" key={r.id}>
           <div className="row">
             <h2>{r.title || r.name}</h2>

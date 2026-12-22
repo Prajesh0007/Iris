@@ -1,9 +1,19 @@
 import { useEffect, useState } from "react";
 export type User = { name: string; email: string; role: "student" | "teacher" };
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 export async function api<T = any>(
   path: string,
   data?: unknown,
   method = data === undefined ? "GET" : "POST",
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch("/api/" + path, {
     method,
@@ -13,9 +23,12 @@ export async function api<T = any>(
     },
     body: JSON.stringify(data),
     cache: "no-store",
+    signal,
   }).catch(() => {
     throw Error(
-      "Iris could not reach the server. Check your connection and try again.",
+      signal?.aborted
+        ? "The server took too long to respond. Try again."
+        : "Iris could not reach the server. Check your connection and try again.",
     );
   });
   if (response.status === 204) return undefined as T;
@@ -29,7 +42,7 @@ export async function api<T = any>(
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith("auth/"))
       window.dispatchEvent(new Event("signed-out"));
-    throw Error(result.error || "Request failed");
+    throw new ApiError(response.status, result?.error || "Request failed");
   }
   return result;
 }

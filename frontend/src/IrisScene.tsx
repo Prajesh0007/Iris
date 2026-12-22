@@ -1,8 +1,13 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 
-export default function IrisScene() {
+export default function IrisScene({
+  scrollDepth = false,
+}: {
+  scrollDepth?: boolean;
+}) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = host.current;
@@ -62,23 +67,39 @@ export default function IrisScene() {
       draw();
     });
     resize.observe(container);
-    const animation = reduced
-      ? null
-      : gsap.to(rings.rotation, {
-          y: Math.PI * 2 + 0.55,
-          duration: 26,
-          ease: "none",
-          repeat: -1,
-          onUpdate: draw,
-        });
+    const animation =
+      reduced || scrollDepth
+        ? null
+        : gsap.to(rings.rotation, {
+            y: Math.PI * 2 + 0.55,
+            duration: 26,
+            ease: "none",
+            repeat: -1,
+            onUpdate: draw,
+          });
     const visibility = new IntersectionObserver(([entry]) =>
       animation?.paused(!entry.isIntersecting),
     );
     visibility.observe(container);
+    let depth: gsap.core.Tween | undefined;
+    if (scrollDepth && !reduced) {
+      gsap.registerPlugin(ScrollTrigger);
+      depth = gsap.to(rings.rotation, {
+        x: 0.65,
+        scrollTrigger: {
+          trigger: container,
+          start: "top top",
+          end: "bottom top",
+          scrub: true,
+        },
+        onUpdate: draw,
+      });
+    }
     return () => {
       visibility.disconnect();
       resize.disconnect();
       animation?.kill();
+      depth?.revert();
       scene.traverse((node) => {
         if (node instanceof THREE.Mesh) {
           node.geometry.dispose();
@@ -88,6 +109,6 @@ export default function IrisScene() {
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, []);
+  }, [scrollDepth]);
   return <div className="iris-scene" ref={host} aria-hidden="true" />;
 }

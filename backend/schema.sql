@@ -220,3 +220,61 @@ CREATE TABLE IF NOT EXISTS auth_limits (
   expires BIGINT NOT NULL,
   INDEX(expires)
 );
+
+CREATE TABLE IF NOT EXISTS class_members (
+  class_id VARCHAR(255) NOT NULL,
+  email VARCHAR(254) NOT NULL,
+  PRIMARY KEY (class_id,email),
+  INDEX class_members_by_email (email,class_id)
+);
+
+INSERT INTO class_members(class_id,email)
+SELECT DISTINCT c.id, LOWER(TRIM(entry.email))
+FROM classes c
+JOIN JSON_TABLE(COALESCE(c.students, '[]'), '$[*]'
+    COLUMNS (email VARCHAR(254) PATH '$.email' NULL ON EMPTY NULL ON ERROR)) entry ON TRUE
+WHERE entry.email IS NOT NULL AND TRIM(entry.email) <> ''
+ON DUPLICATE KEY UPDATE class_id=class_members.class_id;
+
+CREATE INDEX attendance_roll ON attendance(class_id,date,period);
+
+ALTER TABLE exams ADD COLUMN publication_state VARCHAR(12) NOT NULL DEFAULT 'published';
+
+ALTER TABLE exams ADD COLUMN pass_percent TINYINT UNSIGNED NOT NULL DEFAULT 60;
+
+ALTER TABLE exams ADD COLUMN revised_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP;
+
+ALTER TABLE attempts ADD COLUMN review_flags JSON;
+
+CREATE TABLE IF NOT EXISTS assessment_questions (
+  id CHAR(36) PRIMARY KEY,
+  exam_id VARCHAR(255) NOT NULL,
+  position SMALLINT UNSIGNED NOT NULL,
+  response_type VARCHAR(16) NOT NULL,
+  prompt TEXT NOT NULL,
+  points SMALLINT UNSIGNED NOT NULL,
+  difficulty VARCHAR(16) NOT NULL,
+  category VARCHAR(120) NOT NULL,
+  scoring VARCHAR(12) NOT NULL,
+  penalty SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY assessment_question_order (exam_id,position),
+  CONSTRAINT assessment_question_exam FOREIGN KEY (exam_id) REFERENCES exams(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS assessment_options (
+  question_id CHAR(36) NOT NULL,
+  position SMALLINT UNSIGNED NOT NULL,
+  label VARCHAR(200) NOT NULL,
+  PRIMARY KEY (question_id,position),
+  CONSTRAINT assessment_option_question FOREIGN KEY (question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS assessment_answer_keys (
+  question_id CHAR(36) PRIMARY KEY,
+  option_indexes JSON,
+  exact_text VARCHAR(200),
+  CONSTRAINT assessment_key_question FOREIGN KEY (question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+);
+
+ALTER TABLE attempts ADD COLUMN answer_revision INT UNSIGNED NOT NULL DEFAULT 0;

@@ -24,7 +24,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   const errors = [];
   function client(width) {
     return browser
-      .newContext({ viewport: { width, height: 850 } })
+      .newContext({ viewport: { width, height: 850 }, reducedMotion: "reduce" })
       .then((context) => context.newPage())
       .then(async (page) => {
         page.setDefaultTimeout(8000);
@@ -60,6 +60,10 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await c.fill("email", address);
     await c.fill("password", password);
     await c.click("Create account");
+    await c.page
+      .getByRole("heading", { name: "Overview", exact: true })
+      .waitFor();
+    await c.click("Exams");
     await c.see("No exams yet");
     await c.fit();
   }
@@ -146,6 +150,29 @@ test("Student and teacher workflows in Chromium", async (t) => {
       for (let i = 0; i < 4; i++)
         await page.locator("[name=option0]").nth(i).fill(String(i));
       await page.locator("[name=correct0]").first().check();
+      await click("Add question");
+      const question2 = page.locator(".author-question").nth(1);
+      await question2.locator("select").first().selectOption("exact");
+      await fill("prompt1", "Name the styling language.");
+      await question2.getByLabel("Accepted answer").fill("CSS");
+      await click("Add question");
+      const question3 = page.locator(".author-question").nth(2);
+      await question3.locator("select").first().selectOption("multiple");
+      await fill("prompt2", "Choose the two image formats.");
+      for (const [i, choice] of ["PNG", "JPEG", "CSS", "HTML"].entries()) {
+        await page.locator("[name=option2]").nth(i).fill(choice);
+      }
+      await page.locator("[name=correct2]").nth(0).check();
+      await page.locator("[name=correct2]").nth(1).check();
+      await question3.getByLabel("Scoring").selectOption("partial");
+      await click("Save draft");
+      await page
+        .locator("article")
+        .filter({ hasText: "Test exam" })
+        .getByText("Draft", { exact: true })
+        .waitFor();
+      await click("Manage");
+      await click("Edit assessment");
     }
     await click("Publish " + kind);
     await teacher.see("Test " + kind);
@@ -157,7 +184,24 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await student.see("Saved");
     await student.fit();
     if (exam) {
+      const autosave = "**/api/attempts/*/save";
+      await student.page.route(autosave, (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Simulated interrupted autosave" },
+        }),
+      );
+      await student.click("Next");
+      await student.page.getByLabel("Short answer").fill("css");
+      await student.click("Next");
+      await student.page
+        .getByRole("checkbox", { name: "PNG", exact: true })
+        .check();
+      await student.click("Mark for review");
+      await student.see("Not saved to Iris");
+      await student.page.unroute(autosave);
       await student.page.reload();
+      await student.click("Exams");
       await student.click("Resume");
       await student.page
         .getByRole("dialog")
@@ -166,9 +210,25 @@ test("Student and teacher workflows in Chromium", async (t) => {
       assert.ok(
         await student.page.locator("input[type=radio]").first().isChecked(),
       );
+      await student.page
+        .getByRole("button", {
+          name: "Question 3, answered, marked for review",
+        })
+        .click();
+      assert.ok(
+        await student.page
+          .getByRole("checkbox", { name: "PNG", exact: true })
+          .isChecked(),
+      );
+      await student.click("Back");
+      assert.equal(
+        await student.page.getByLabel("Short answer").inputValue(),
+        "css",
+      );
+      await student.see("Saved");
     }
     await student.click("Submit " + kind);
-    await student.see(exam ? "5 / 5" : "Pending review");
+    await student.see(exam ? "12 / 15" : "Pending review");
     await student.fit();
     if (!exam) {
       await click("Results");
@@ -182,7 +242,24 @@ test("Student and teacher workflows in Chromium", async (t) => {
     }
   }
   const second = await student.page.context().newPage();
+  const sessionEndpoint = "**/api/auth/me";
+  await second.route(sessionEndpoint, (route) =>
+    route.fulfill({
+      status: 503,
+      json: { error: "Simulated session check failure" },
+    }),
+  );
   await second.goto(url);
+  await second
+    .getByRole("alert")
+    .getByText("Simulated session check failure")
+    .waitFor();
+  assert.equal(
+    await second.getByText("Welcome back", { exact: true }).count(),
+    0,
+  );
+  await second.unroute(sessionEndpoint);
+  await second.getByRole("button", { name: "Retry connection" }).click();
   await second.getByText("Test exam", { exact: true }).waitFor();
   await student.click("Sign out");
   await student.see("Welcome back");

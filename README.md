@@ -41,6 +41,7 @@ Teachers manage their own assessments and results. Classes, attendance, library 
 1. Optionally create a class using student emails.
 2. Publish an exam or interview to that class or to all students. An opening date controls when students can begin. Duration starts on the first attempt.
 3. Students have one attempt. The server saves answers, enforces the deadline and finalizes expired attempts from the last saved responses. Manage shows participation and an answer key. Archiving removes new access while active attempts can finish.
+   Unsaved changes can be recovered when you reload and resume in the same browser tab, if browser storage is available. When Iris reports a newer saved version, reload and review any differences. The deadline still applies to server saves.
 4. Multiple choice is scored on the server. Written answers and code are graded manually under Results. Publish points and feedback there. The print action supports saving a report as PDF.
 
 There is no server-side execution of student code, AI interviewer, camera monitoring or simulated browser lockdown. Google sign-in uses Google Identity Services and verified credentials. Users without a working password or linked Google identity need administrator-assisted account recovery.
@@ -77,3 +78,29 @@ Create a Google OAuth client of type **Web application** and add each frontend o
 The frontend and `/api` need to share an origin. Configure the FastAPI service with the existing MariaDB/MySQL host, port, username, password and database. Apply the schema before accepting traffic. On a persistent service it is initialized at startup. For serverless deployment run the schema migration explicitly with `cd backend && .venv/bin/python -c 'from db import migrate; migrate()'` and use a scheduled worker for unattended exam expiry.
 
 For a deployed instance, check `/api/health` before testing registration. A JSON 503 indicates missing database configuration, connectivity, or schema. Verify the Vercel backend has `DB_HOST`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` set and can reach the database on `DB_PORT` (3306 by default). Apply the schema and redeploy. An HTML or plain-text response indicates the request has not returned an Iris API response. Check the matching deployment and function logs.
+
+## Assessment workspace and demo
+
+The Overview shows live assessments, agenda items, submissions and grades. The warm workspace uses the existing Three.js, GSAP and ScrollTrigger dependencies. The decorative scene is lazy-loaded and stops drawing when offscreen. Scroll effects respect reduced motion. The timed exam uses stable controls and a short transition between questions.
+
+Teacher tools include drafts, editing before a first attempt, duplication, archiving, question ordering, tags and previews. Published questions are fixed after the first attempt. Exact short answers ignore case and surrounding spaces. Multiple answers can use exact matching or proportional credit for a selection containing only correct options. Wrong answers can carry an integer penalty and the final score cannot drop below zero. Written and coding questions still require teacher review.
+
+The schema migration in `backend/schema.sql` adds indexed class memberships, ordered assessment questions, options, answer keys and attempt review flags. Options and keys cascade when a question is removed. Legacy exams retain their original question JSON and IDs so existing attempts can still be graded. Newly authored exams use the relational tables. Back up existing databases before running the upgrade. MySQL 8 or MariaDB with JSON_TABLE support is required.
+
+For temporary local data, create a new database in MySQL Workbench.
+
+```sql
+CREATE DATABASE IF NOT EXISTS Iris_demo CHARACTER SET utf8mb4;
+```
+
+On Windows, open PowerShell in `backend`. Use the MySQL connection settings in `backend/.env` and override only the database name in this shell.
+
+```powershell
+$env:DB_NAME = "Iris_demo"
+.\.venv\Scripts\python.exe demo_seed.py
+.\.venv\Scripts\python.exe -m uvicorn app:app --reload --host 127.0.0.1 --port 3001
+```
+
+In a second terminal in `frontend`, run `npm.cmd ci` and `npm.cmd run dev`. Open `http://localhost:5173/` and verify `http://localhost:5173/api/health`. Port 3001 serves the API and reports its health endpoint at the root. If you need to change the backend port, also set `BACKEND_URL` in the frontend terminal before starting Vite.
+
+The seed script prints the demo teacher and student credentials. It creates a class, attendance, resources, an assignment, an event, a notice, a draft assessment, published assessments, an interview, and a graded attempt. Running it again keeps the demo data. Use `.\.venv\Scripts\python.exe demo_seed.py --reset` only when you want to remove the demo data, then seed again. Restart the backend without the database override when returning to your regular local database.

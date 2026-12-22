@@ -282,6 +282,114 @@ test("Iris authenticated workflows on a disposable database", async (t) => {
       assert.equal((await student("auth/me")).user.email, email);
     },
   );
+  await t.test(
+    "Draft editing, duplication, normalized keys and stable attempt order",
+    async () => {
+      const exam = {
+        title: "Draft for revision",
+        kind: "exam",
+        subject: "Design",
+        durationMinutes: 20,
+        classId,
+        startTime: null,
+        publicationState: "draft",
+        shuffleQuestions: true,
+        passPercent: 75,
+        questions: [
+          {
+            type: "mcq",
+            questionText: "Select one",
+            points: 3,
+            options: ["A", "B"],
+            correctOptionIndex: 0,
+          },
+          {
+            type: "exact",
+            questionText: "Name a color",
+            points: 2,
+            exactAnswer: "amber",
+            penalty: 1,
+          },
+          {
+            type: "multiple",
+            questionText: "Select formats",
+            points: 6,
+            options: ["PNG", "JPEG", "CSS"],
+            correctOptionIndexes: [0, 1],
+            scoring: "partial",
+          },
+        ],
+      };
+      const { id } = await staff("exams", exam, 201);
+      assert.ok(
+        (await staff("exams")).some(
+          (x) => x.id === id && x.publicationState === "draft",
+        ),
+      );
+      assert.ok(!(await student("exams")).some((x) => x.id === id));
+      await student("exams/" + id + "/start", {}, 404);
+      const copy = await staff("exams/" + id + "/duplicate", {}, 201);
+      assert.equal((await staff("exams/" + copy.id)).publicationState, "draft");
+      await staff(
+        "exams/" + id,
+        { ...exam, publicationState: "published" },
+        200,
+        "PUT",
+      );
+      const attempt = await student("exams/" + id + "/start", {});
+      assert.ok(
+        attempt.questions.every(
+          (q) => !("correctOptionIndexes" in q) && !("exactAnswer" in q),
+        ),
+      );
+      await staff("exams/" + id, exam, 409, "PUT");
+      const choice = attempt.questions.find((q) => q.type === "mcq").id;
+      const short = attempt.questions.find((q) => q.type === "exact").id;
+      const multiple = attempt.questions.find((q) => q.type === "multiple").id;
+      await student(
+        "attempts/" + attempt.id + "/save",
+        { answers: { [multiple]: [0, 0] } },
+        400,
+      );
+      const answers = { [choice]: 0, [short]: "   ", [multiple]: [0] };
+      const saved = await student("attempts/" + attempt.id + "/save", {
+        answers,
+        reviewFlags: [multiple],
+        revision: attempt.revision,
+      });
+      assert.equal(saved.revision, attempt.revision + 1);
+      for (const action of ["save", "submit"]) {
+        await student(
+          "attempts/" + attempt.id + "/" + action,
+          {
+            answers: { [choice]: 1 },
+            revision: attempt.revision,
+          },
+          409,
+        );
+      }
+      const resumed = await student("exams/" + id + "/start", {});
+      assert.deepEqual(resumed.questions, attempt.questions);
+      assert.deepEqual(resumed.answers, answers);
+      assert.deepEqual(resumed.reviewFlags, [multiple]);
+      assert.equal(resumed.revision, saved.revision);
+      await student("attempts/" + attempt.id + "/submit", {
+        answers,
+        revision: resumed.revision,
+      });
+      const result = (await student("submissions")).find(
+        (r) => r.id === attempt.id,
+      );
+      assert.equal(result.score, 6);
+      assert.equal(result.maximum, 11);
+      assert.equal(result.passPercent, 75);
+      const [keyCount] = await db.query(
+        "SELECT COUNT(*) AS total FROM assessment_answer_keys k JOIN assessment_questions q ON q.id=k.question_id WHERE q.exam_id=?",
+        [id],
+      );
+      assert.equal(keyCount[0].total, 3);
+    },
+  );
   await t.test("IP registration and per-account login limits", async () => {
     await other("auth/register", {}, 400);
     await other("auth/register", {}, 429);

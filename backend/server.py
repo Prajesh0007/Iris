@@ -80,11 +80,18 @@ async def invalid(request, exc):
     return error(400, " ".join(map(str, issue["loc"][1:])) + " " + issue["msg"])
 
 
+@app.get("/")
+def root():
+    return {"service": "Iris API", "health": "/api/health"}
+
+
 @app.get("/api/health")
 def health():
     with engine.connect() as connection:
         connection.exec_driver_sql("SELECT id FROM users LIMIT 0")
         connection.exec_driver_sql("SELECT bucket FROM auth_limits LIMIT 0")
+        connection.exec_driver_sql("SELECT email FROM class_members LIMIT 0")
+        connection.exec_driver_sql("SELECT answer_revision FROM attempts LIMIT 0")
     return {"status": "ok"}
 
 
@@ -109,6 +116,7 @@ async def database_error(request, exc):
         1044,
         1045,
         1049,
+        1054,
         1146,
         2002,
         2003,

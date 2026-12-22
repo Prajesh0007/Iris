@@ -81,6 +81,16 @@
 .admin-invitation-page h1 { margin-bottom: 10px; }
 .admin-invitation-page form, .admin-invitation-page button { margin-top: 18px; }
 .admin-invitation-page form button { margin-top: 0; }
+.admin-login-panel { display: grid; gap: 12px; }
+.admin-login-panel > svg { margin-bottom: 0; }
+.admin-login-panel .admin-eyebrow { display: flex; align-items: center; gap: 7px; margin: 0; color: #365e45; font-size: 13px; font-weight: 750; }
+.admin-login-panel .admin-eyebrow svg, .admin-login-panel .password svg { margin: 0; }
+.admin-login-panel form { display: grid; gap: 16px; margin-top: 12px; }
+.admin-login-panel form label { display: grid; gap: 7px; font-weight: 650; }
+.admin-login-panel form input { width: 100%; }
+.admin-login-panel .password { display: block; }
+.admin-login-panel .password button { min-height: 0; }
+.admin-login-panel > a { margin-top: 16px; }
 .login .switch button { gap: 5px; padding-inline: 5px; }
 .login .switch button svg { width: 18px; flex: none; }
 @media (max-width: 400px) { .login .switch button { font-size: 12px; gap: 3px; } .login .switch button svg { width: 15px; } }

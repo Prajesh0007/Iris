@@ -228,13 +228,7 @@ CREATE TABLE IF NOT EXISTS class_members (
   INDEX class_members_by_email (email,class_id)
 );
 
-INSERT INTO class_members(class_id,email)
-SELECT DISTINCT c.id, LOWER(TRIM(entry.email))
-FROM classes c
-JOIN JSON_TABLE(COALESCE(c.students, '[]'), '$[*]'
-    COLUMNS (email VARCHAR(254) PATH '$.email' NULL ON EMPTY NULL ON ERROR)) entry ON TRUE
-WHERE entry.email IS NOT NULL AND TRIM(entry.email) <> ''
-ON DUPLICATE KEY UPDATE class_id=class_members.class_id;
+
 
 CREATE INDEX attendance_roll ON attendance(class_id,date,period);
 

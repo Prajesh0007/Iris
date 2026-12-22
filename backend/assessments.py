@@ -8,6 +8,14 @@ from fastapi import APIRouter
 from pydantic import AwareDatetime, Field, StrictInt, model_validator
 
 from auth import Student, Teacher, User
+from normalization import (
+    class_target_refs,
+    class_targets,
+    read_attempt_answers,
+    read_attempt_flags,
+    replace_attempt_data,
+    replace_class_targets,
+)
 from db import DB, Database, Description, Model, Title, check, engine, iso, parse, uid
 
 router = APIRouter()
@@ -131,7 +139,8 @@ def save_questions(db, exam_id, questions):
                 dumps(indexes),
                 question.exactAnswer,
             )
-
+            for index in indexes or []:
+                db.run("INSERT INTO assessment_correct_options VALUES(%s,%s)", key, index)
 
 def read_questions(db, exam):
     if exam["questions"] is not None:
@@ -152,8 +161,17 @@ def read_questions(db, exam):
         exam["id"],
     ):
         options.setdefault(choice["question_id"], []).append(choice["label"])
+    correct = {}
+    for choice in db.all(
+        """SELECT c.question_id,c.position FROM assessment_correct_options c
+        JOIN assessment_questions q ON q.id=c.question_id
+        WHERE q.exam_id=%s ORDER BY c.question_id,c.position""", exam["id"]
+    ):
+        correct.setdefault(choice["question_id"], []).append(choice["position"])
     for row in rows:
-        indexes, exact = parse(row.pop("option_indexes")), row.pop("exact_text")
+        row.pop("option_indexes")
+        exact = row.pop("exact_text")
+        indexes = correct.get(row["id"], [])
         if row["type"] == "mcq":
             row.update(options=options[row["id"]], correctOptionIndex=indexes[0])
         elif row["type"] == "multiple":
@@ -192,6 +210,7 @@ def create(data: Exam, user: Teacher, db: DB):
         iso(),
         *exam_values(data),
     )
+    replace_class_targets(db, "exams", key, data.classId)
     save_questions(db, key, data.questions)
     return {"id": key}
 
@@ -211,7 +230,7 @@ def exam_detail(db, row):
         "kind": row["kind"],
         "durationMinutes": row["duration_minutes"],
         "startTime": row["start_time"],
-        "classes": parse(row["target_classes"]),
+        "classes": class_targets(db, "exams", row["id"]),
         "publicationState": row["publication_state"],
         "shuffleQuestions": bool(row["shuffle_questions"]),
         "passPercent": row["pass_percent"],
@@ -238,6 +257,7 @@ def edit(key: str, data: Exam, user: Teacher, db: DB):
         key,
     )
     db.run("DELETE FROM assessment_questions WHERE exam_id=%s", key)
+    replace_class_targets(db, "exams", key, data.classId)
     save_questions(db, key, data.questions)
     return {"id": key}
 
@@ -260,12 +280,13 @@ def duplicate(key: str, user: Teacher, db: DB):
 
 @router.get("/exams")
 def catalog(user: User, db: DB):
+    expire_visible(db, user)
     teacher = user["role"] == "teacher"
     scope = (
         "owner_id=%s"
         if teacher
-        else """owner_id IS NOT NULL AND publication_state='published' AND (JSON_LENGTH(target_classes)=0 OR EXISTS(
-    SELECT 1 FROM class_members m WHERE m.email=%s AND JSON_CONTAINS(e.target_classes,JSON_QUOTE(m.class_id))))"""
+        else """owner_id IS NOT NULL AND publication_state='published' AND (e.target_classes IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM exams_class_targets t WHERE t.record_id=e.id) OR EXISTS(
+    SELECT 1 FROM exams_class_targets t JOIN class_members m ON m.class_id=t.class_id WHERE t.record_id=e.id AND m.email=%s)))"""
     )
     return db.all(
         f"""SELECT e.id,title,subject,description,kind,duration_minutes durationMinutes,start_time startTime,author,e.publication_state publicationState,COALESCE(JSON_LENGTH(questions),(SELECT COUNT(*) FROM assessment_questions q WHERE q.exam_id=e.id)) count,a.deadline,a.finished
@@ -293,6 +314,7 @@ def archive(key: str, user: Teacher, db: DB):
 
 @router.get("/exams/{key}/progress")
 def progress(key: str, user: Teacher, db: DB):
+    expire_visible(db, user, key)
     return db.all(
         """SELECT u.name,u.email,a.deadline,JSON_LENGTH(a.answers) saved,a.finished FROM attempts a
     JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id
@@ -306,12 +328,12 @@ def progress(key: str, user: Teacher, db: DB):
 def start(key: str, user: Student, db: DB):
     exam = db.one(
         """SELECT id,questions,duration_minutes,start_time,target_classes,shuffle_questions FROM exams WHERE id=%s AND owner_id IS NOT NULL AND publication_state='published'
-    AND (archived=0 OR EXISTS (SELECT 1 FROM attempts a WHERE a.exam_id=exams.id AND a.user_id=%s AND a.finished=0)) LOCK IN SHARE MODE""",
+    AND (archived=0 OR EXISTS (SELECT 1 FROM attempts a WHERE a.exam_id=exams.id AND a.user_id=%s AND a.finished=0)) FOR UPDATE""",
         key,
         user["id"],
     )
     check(exam, 404, "Assessment unavailable")
-    targets = parse(exam["target_classes"])
+    targets = class_target_refs(db, "exams", key)
     if targets:
         classes = db.all(
             "SELECT class_id id FROM class_members WHERE email=%s",
@@ -353,9 +375,9 @@ def start(key: str, user: Student, db: DB):
     return {
         "id": a["id"],
         "questions": questions,
-        "answers": parse(a["answers"]),
+        "answers": read_attempt_answers(db, a["id"]),
         "remaining": remaining,
-        "reviewFlags": parse(a["review_flags"]) or [],
+        "reviewFlags": read_attempt_flags(db, a["id"]),
         "revision": a["answer_revision"],
     }
 
@@ -387,7 +409,7 @@ def write(
             409,
             "Your attempt has a newer saved version. Reload this page and resume to review your answers.",
         )
-    saved = parse(a["answers"]) if expired else values
+    saved = read_attempt_answers(db, a["id"]) if expired else values
     exam = db.one("SELECT id,questions,title FROM exams WHERE id=%s", a["exam_id"])
     questions = read_questions(db, exam)
     question_ids = {q["id"] for q in questions}
@@ -414,6 +436,7 @@ def write(
                 if q["type"] == "mcq"
                 else isinstance(answer, str)
             )
+    replace_attempt_data(db, a, saved, review_flags if not expired else None)
     finished = submit or expired
     db.run(
         "UPDATE attempts SET answers=%s,finished=%s,answer_revision=answer_revision+1 WHERE id=%s",
@@ -476,14 +499,38 @@ def write(
     return {"finished": True, "expired": expired}
 
 
+def pending_attempts(db, scope="", params=()):
+    # A migrated legacy orphan cannot produce a valid submission. Keep it
+    # intact rather than preventing other deadlines from being finalized.
+    return db.all(
+        f"""SELECT a.id FROM attempts a
+        JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id
+        WHERE a.finished=0 AND a.deadline<=%s {scope}
+        ORDER BY a.id LIMIT 100""",
+        now(),
+        *params,
+    )
+
+
+def expire_visible(db, user, exam_id=None):
+    # Serverless instances do not have a continuously running expiry worker.
+    # Reconcile deadlines whenever an authorized user views relevant records.
+    scope = " AND e.owner_id=%s" if user["role"] == "teacher" else " AND a.user_id=%s"
+    params = [user["id"]]
+    if exam_id is not None:
+        scope += " AND a.exam_id=%s"
+        params.append(exam_id)
+    for row in pending_attempts(db, scope, params):
+        write(db, row["id"])
+
+
 def expire():
     with engine.connect() as conn:
-        pending = Database(conn).all(
-            "SELECT id FROM attempts WHERE finished=0 AND deadline<=%s LIMIT 100", now()
-        )
+        pending = pending_attempts(Database(conn))
     for row in pending:
         with engine.begin() as conn:
             write(Database(conn), row["id"])
+    return len(pending)
 
 
 @router.post("/attempts/{key}/{action}")
@@ -505,6 +552,7 @@ def visibility(user):
 
 @router.get("/submissions")
 def results(user: User, db: DB):
+    expire_visible(db, user)
     scope, value = visibility(user)
     return db.all(
         f"""SELECT s.id,exam_title title,e.kind,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent

@@ -1,53 +1,78 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import mysql from "mysql2/promise";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import "dotenv/config";
 
-export async function startTestServer(t, port, mode = "test") {
+export const pythonExecutable = process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python";
+
+export async function startTestServer(t, port, mode = "test", options = {}) {
+  const host = process.env.DB_HOST || "localhost";
+  assert.ok(
+    process.env.DB_SOCKET || ["localhost", "127.0.0.1", "::1"].includes(host.toLowerCase()),
+    "Destructive integration tests require a local MySQL server or local socket.",
+  );
   const database = "iris_test_" + randomUUID().replaceAll("-", "");
   const db = await mysql.createConnection({
     socketPath: process.env.DB_SOCKET,
-    host: process.env.DB_HOST,
+    host,
     user: process.env.DB_USER,
     port: Number(process.env.DB_PORT) || 3306,
     password: process.env.DB_PASSWORD,
+  });
+  let created = false;
+  let server;
+  t.after(async () => {
+    try {
+      if (server && server.exitCode === null && server.signalCode === null) {
+        const exited = once(server, "exit");
+        server.kill();
+        await exited;
+      }
+    } finally {
+      if (created) await db.query("DROP DATABASE " + database);
+      await db.end();
+    }
   });
   await db.query(
     "CREATE DATABASE " +
       database +
       " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
   );
+  created = true;
   await db.query("USE " + database);
-  const server = spawn(".venv/bin/python", ["server.py"], {
-    env: {
-      ...process.env,
-      DB_NAME: database,
-      NODE_ENV: mode,
-      REQUIRE_STUDENT_APPROVAL: "false",
-      PORT: String(port),
-    },
+  const env = {
+    ...process.env,
+    DB_NAME: database,
+    NODE_ENV: mode,
+    REQUIRE_STUDENT_APPROVAL: "false",
+    VERCEL: options.serverless ? "1" : "",
+    CRON_SECRET: options.cronSecret ?? "",
+    PORT: String(port),
+  };
+  if (options.prepare) await options.prepare(db, env);
+  if (options.serverless) {
+    execFileSync(pythonExecutable, ["-c", "from db import migrate; migrate()"], { env });
+  }
+  server = spawn(pythonExecutable, ["server.py"], {
+    env,
     stdio: ["ignore", "inherit", "pipe"],
   });
-  t.after(async () => {
-    if (server.exitCode === null) {
-      server.kill();
-      await once(server, "exit");
-    }
-    await db.query("DROP DATABASE " + database);
-    await db.end();
-  });
+  let logs = "";
   const startup = await Promise.race([
-    new Promise((resolve) =>
-      server.stderr.on("data", (data) => {
+    new Promise((resolve, reject) => {
+      server.on("error", reject);
+      server.stderr.on("data", (chunk) => {
+        const data = String(chunk);
         process.stderr.write(data);
-        if (String(data).includes("Uvicorn running")) resolve(data);
-      }),
-    ),
+        logs = (logs + data).slice(-2000);
+        if (logs.includes("Uvicorn running")) resolve("Uvicorn running");
+      });
+    }),
     once(server, "exit"),
-    sleep(10000, null, { ref: false }),
+    sleep(30000, null, { ref: false }),
   ]);
   assert.match(String(startup), /Uvicorn running/);
   return { db, database };

@@ -10,11 +10,11 @@ const paths = {
   Library: "notes",
   Assignments: "tasks",
 };
-async function attachment(f: FormData) {
+async function attachment(f: FormData, limit: number) {
   const file = f.get("file") as File;
   if (!file?.name) return null;
-  if (!file.size || file.size > 5_000_000)
-    throw Error("Choose a non-empty file up to 5 MB.");
+  if (!file.size || file.size > limit)
+    throw Error(`Choose a non-empty file up to ${limit / 1_000_000} MB.`);
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -67,7 +67,7 @@ function Roll() {
     </>
   );
 }
-function Work({ id, teacher, subs, reload, closed }: any) {
+function Work({ id, teacher, subs, reload, closed, uploadLimit }: any) {
   const [error, fail] = useState(""),
     [busy, wait] = useState(false);
   return (
@@ -95,7 +95,7 @@ function Work({ id, teacher, subs, reload, closed }: any) {
             try {
               await api("task-submissions", {
                 taskId: id,
-                file: await attachment(new FormData(form)),
+                file: await attachment(new FormData(form), uploadLimit),
               });
               form.reset();
               reload();
@@ -107,7 +107,7 @@ function Work({ id, teacher, subs, reload, closed }: any) {
           }}
         >
           <label>
-            Upload your work · up to 5 MB
+            Upload your work · up to {uploadLimit / 1_000_000} MB
             <input type="file" name="file" required />
           </label>
           <button disabled={busy}>Submit work</button>
@@ -136,6 +136,8 @@ export default function Campus({
     classes = page === "Classes",
     roll = page === "Attendance";
   const submissions = useData(tasks ? "task-submissions" : "");
+  const config = useData<{ maxUploadBytes: number }>(tasks || notes ? "config" : "");
+  const uploadLimit = config.data?.maxUploadBytes ?? 3_000_000;
   const term = query.trim().toLowerCase();
   const visible = data?.filter(
     (r) =>
@@ -236,7 +238,7 @@ export default function Campus({
               if (tasks || notes)
                 body = {
                   ...d,
-                  file: await attachment(f),
+                  file: await attachment(f, uploadLimit),
                   classId: d.classId === "all" ? null : d.classId,
                   ...(tasks
                     ? { deadline: new Date(String(d.deadline)).toISOString() }
@@ -289,7 +291,7 @@ export default function Campus({
                 <>
                   <Audience />
                   <label>
-                    Attachment · up to 5 MB
+                    Attachment · up to {uploadLimit / 1_000_000} MB
                     <input type="file" required={notes} name="file" />
                   </label>
                 </>
@@ -370,6 +372,7 @@ export default function Campus({
                 teacher={teacher}
                 subs={submissions.data}
                 reload={submissions.reload}
+                uploadLimit={uploadLimit}
               />
             </>
           )}

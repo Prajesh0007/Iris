@@ -2,20 +2,35 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { startTestServer } from "./test-server.mjs";
-import { createServer } from "../frontend/node_modules/vite/dist/node/index.js";
+import { startTestServer, pythonExecutable } from "./test-server.mjs";
+import { createServer, preview } from "../frontend/node_modules/vite/dist/node/index.js";
 
 test("Student and teacher workflows in Chromium", async (t) => {
   const { database } = await startTestServer(t, 3199);
   process.env.BACKEND_URL = "http://127.0.0.1:3199";
-  const vite = await createServer({
-    root: "../frontend",
-    server: { host: "127.0.0.1", port: 5184, strictPort: true },
-    logLevel: "error",
-  });
-  t.after(() => vite.close());
-  await vite.listen();
+  const productionBundle = process.env.IRIS_TEST_BUILD === "1";
+  const settings = { host: "127.0.0.1", port: 5184, strictPort: true };
+  let vite;
+  if (productionBundle) {
+    const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+    const headers = Object.fromEntries(config.services.frontend.headers[0].headers.map(({key,value}) => [key,value]));
+    vite = await preview({
+      root: "../frontend",
+      preview: { ...settings, headers },
+      logLevel: "error",
+    });
+    t.after(() => vite.close());
+  } else {
+    vite = await createServer({
+      root: "../frontend",
+      server: settings,
+      logLevel: "error",
+    });
+    t.after(() => vite.close());
+    await vite.listen();
+  }
   const url = "http://127.0.0.1:5184";
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
@@ -27,10 +42,20 @@ test("Student and teacher workflows in Chromium", async (t) => {
       .newContext({ viewport: { width, height: 850 }, reducedMotion: "reduce" })
       .then((context) => context.newPage())
       .then(async (page) => {
-        page.setDefaultTimeout(8000);
+        page.setDefaultTimeout(15000);
+        page.on("console", (message) => {
+          if (message.type() === "error" && /Content Security Policy/i.test(message.text())) errors.push(message.text());
+        });
         page.on("pageerror", (e) => errors.push(e.message));
         page.on("dialog", (d) => d.accept());
-        await page.goto(url);
+        const response = await page.goto(url);
+        assert.equal(response.status(), 200);
+        if (productionBundle) {
+          const headers = response.headers();
+          assert.match(headers["content-security-policy"], /font-src 'self'/);
+          assert.equal(headers["x-frame-options"], "DENY");
+          assert.equal(headers["cross-origin-opener-policy"], "same-origin-allow-popups");
+        }
         return {
           page,
           click: (name) =>
@@ -72,7 +97,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await teacher.click("Sign out");
   await teacher.see("Welcome back");
   execFileSync(
-    ".venv/bin/python",
+    pythonExecutable,
     ["role.py", "teacher", "staff@example.org"],
     { env: { ...process.env, DB_NAME: database } },
   );

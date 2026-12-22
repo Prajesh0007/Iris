@@ -1,94 +1,69 @@
-import { lazy, Suspense, useEffect, useRef } from "react";
-import { ArrowDown, BookOpen, Clock3, MessageSquareText } from "lucide-react";
-import Lenis from "lenis";
-import "lenis/dist/lenis.css";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
-import BlurText from "./vendor/react-bits/BlurText";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUpRight, BookOpen, Clock3, MessageSquareText } from "lucide-react";
 const IrisScene = lazy(() => import("./IrisScene"));
 
 export function LandingHero({ brand }: { brand: React.ReactNode }) {
   return (
     <section className="cover">
       {brand}
-      <Suspense fallback={null}>
-        <IrisScene />
-      </Suspense>
       <div className="hero-copy">
-        <div className="kicker">
-          <span /> Assessment workspace
-        </div>
-        <h1>
-          <BlurText text="Show what you know." delay={70} animateBy="words" />
-        </h1>
-        <p>
-          Take exams, practice interviews and review feedback in one workspace.
-        </p>
-        <a href="#workspace-guide" className="guide-link">
-          Explore Iris <ArrowDown />
-        </a>
+        <h1>Make learning visible.</h1>
+        <p>One place for your assessments, classroom work and feedback.</p>
+        <a href="#workspace-guide" className="guide-link">Explore the experience <ArrowDown /></a>
       </div>
+      <Suspense fallback={null}><IrisScene /></Suspense>
     </section>
   );
 }
 
+const guide = [
+  { Icon: Clock3, title: "Make every answer count.", label: "Assessments", description: "Take timed exams, mark questions for review, and resume from saved answers. Teachers can build assessments and review individual responses." },
+  { Icon: MessageSquareText, title: "Practice the conversation.", label: "Interviews", description: "Work through prompts at your own pace, respond thoughtfully, and get feedback from your teacher." },
+  { Icon: BookOpen, title: "Bring the classroom together.", label: "Classroom", description: "Find assignments, resources, attendance and notices alongside your assessment results." },
+];
+
 export function WorkspaceGuide() {
-  const root = useRef<HTMLElement>(null);
+  const story = useRef<HTMLDivElement>(null);
+  const [sceneReady, setSceneReady] = useState(false);
   useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    gsap.registerPlugin(ScrollTrigger);
-    const lenis = new Lenis({ anchors: true });
-    const update = (time: number) => lenis.raf(time * 1000);
-    lenis.on("scroll", ScrollTrigger.update);
-    gsap.ticker.add(update);
-    const context = gsap.context(() => {
-      root.current?.querySelectorAll(".guide-card").forEach((item) => {
-        gsap.from(item, {
-          y: 28,
-          opacity: 0,
-          duration: 0.7,
-          ease: "power2.out",
-          clearProps: "transform,opacity",
-          scrollTrigger: { trigger: item, start: "top 90%", once: true },
-        });
-      });
-    }, root);
-    return () => {
-      context.revert();
-      gsap.ticker.remove(update);
-      lenis.destroy();
-    };
+    const element = story.current;
+    if (!element) return;
+    if (!("IntersectionObserver" in window)) {
+      setSceneReady(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setSceneReady(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "350px" });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
   return (
-    <section className="workspace-guide" id="workspace-guide" ref={root}>
-      <h2>From practice to results</h2>
-      <div className="guide-grid">
-        {[
-          [
-            Clock3,
-            "Timed exams",
-            "Resume from saved answers and get scores for multiple choice questions.",
-          ],
-          [
-            MessageSquareText,
-            "Interviews",
-            "Work through teacher-created prompts and receive individual feedback.",
-          ],
-          [
-            BookOpen,
-            "Classroom",
-            "Find assignments, resources, attendance and class notices.",
-          ],
-        ].map(([Icon, title, description]) => {
-          const CardIcon = Icon as typeof Clock3;
-          return (
-            <article className="guide-card" key={String(title)}>
-              <CardIcon />
-              <h3>{String(title)}</h3>
-              <p>{String(description)}</p>
+    <section className="workspace-guide" id="workspace-guide">
+      <div className="guide-heading">
+        <h2>From preparation to progress.</h2>
+        <p>Three workflows. One academic workspace.</p>
+      </div>
+      <div className="scroll-story" ref={story}>
+        <div className="story-stage">
+          {sceneReady && <Suspense fallback={null}><IrisScene section="journey" /></Suspense>}
+        </div>
+        <div className="story-copy">
+          {guide.map(({ Icon, title, label, description }) => (
+            <article className="story-chapter" key={label}>
+              <div className="story-label"><Icon aria-hidden="true" />{label}</div>
+              <h3>{title}</h3>
+              <p>{description}</p>
             </article>
-          );
-        })}
+          ))}
+        </div>
+      </div>
+      <div className="guide-end">
+        <h2>Ready when you are.</h2>
+        <a href="#sign-in" className="primary-access">Open your workspace <ArrowUpRight /></a>
       </div>
     </section>
   );

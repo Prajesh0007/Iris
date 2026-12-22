@@ -1,6 +1,8 @@
 import asyncio
+import ipaddress
 import json
 import os
+import ssl
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -16,22 +18,61 @@ load_dotenv()
 env = os.getenv
 
 
+TIDB_VARIABLES = {
+    "DB_HOST": "TIDB_HOST",
+    "DB_PORT": "TIDB_PORT",
+    "DB_USER": "TIDB_USER",
+    "DB_PASSWORD": "TIDB_PASSWORD",
+    "DB_NAME": "TIDB_DATABASE",
+}
+
+
+def use_tidb():
+    # A deliberately supplied DB_* connection takes precedence over the
+    # Vercel marketplace integration; never combine credentials from both.
+    return bool(env("TIDB_HOST")) and not (env("DB_HOST") or env("DB_SOCKET"))
+
+
+def db_setting(name, default=None):
+    return env(TIDB_VARIABLES[name], default) if use_tidb() else env(name, default)
+
+
 def configured():
     if env("DB_SOCKET"):
         return True
-    if env("VERCEL") == "1":
+    if use_tidb() or env("VERCEL") == "1":
         return all(
-            env(name) for name in ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
+            db_setting(name) for name in ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
         )
-    return bool(env("DB_PASSWORD"))
+    return bool(db_setting("DB_PASSWORD"))
 
 
 class DatabaseUnavailable(RuntimeError):
     pass
 
 
+def tls_options():
+    """Verify certificates and host names for remote production connections."""
+    if env("DB_SOCKET"):
+        return {}
+    host = db_setting("DB_HOST", "localhost")
+    try:
+        local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = host.lower() == "localhost"
+    production = env("NODE_ENV") == "production" or env("VERCEL") == "1"
+    required = use_tidb() or env("DB_TLS") == "true" or (production and not local)
+    if not required:
+        return {}
+    try:
+        context = ssl.create_default_context(cafile=env("DB_TLS_CA_FILE") or None)
+    except (OSError, ValueError) as exc:
+        raise DatabaseUnavailable("Database TLS configuration is invalid") from exc
+    return {"ssl": context}
+
+
 def database_port():
-    value = env("DB_PORT", "3306")
+    value = db_setting("DB_PORT", "4000" if use_tidb() else "3306")
     if (
         value.isascii()
         and value.isdecimal()
@@ -43,23 +84,27 @@ def database_port():
 
 
 port = database_port()
+POOL_SIZE = 5 if use_tidb() or env("VERCEL") == "1" else 10
 engine = create_engine(
     URL.create(
         "mysql+pymysql",
-        username=env("DB_USER", "iris_user"),
-        password=env("DB_PASSWORD"),
-        host=env("DB_HOST", "localhost"),
+        username=db_setting("DB_USER", "iris_user"),
+        password=db_setting("DB_PASSWORD"),
+        host=db_setting("DB_HOST", "localhost"),
         port=port,
-        database=env("DB_NAME", "Iris"),
+        database=db_setting("DB_NAME", "Iris"),
     ),
     connect_args={
         "charset": "utf8mb4",
         "unix_socket": env("DB_SOCKET"),
         "connect_timeout": 5,
+        "read_timeout": 30,
+        "write_timeout": 30,
     },
     pool_pre_ping=True,
+    pool_recycle=180,
     isolation_level="READ COMMITTED",
-    pool_size=10,
+    pool_size=POOL_SIZE,
     max_overflow=0,
 )
 
@@ -68,18 +113,31 @@ engine = create_engine(
 def require_database_configuration(dialect, connection_record, args, kwargs):
     if not configured() or port is None:
         raise DatabaseUnavailable("Missing or invalid database configuration")
+    kwargs.update(tls_options())
 
 
 def migrate():
-    with engine.begin() as conn:
-        for sql in Path(__file__).with_name("schema.sql").read_text().split(";"):
-            if sql.strip():
-                try:
-                    conn.exec_driver_sql(sql)
-                except DBAPIError as exc:
-                    if exc.orig.args[0] not in (1060, 1061):
-                        raise
+    from normalization import normalize
 
+    with engine.connect() as conn:
+        lock = conn.exec_driver_sql("SELECT GET_LOCK(CONCAT('iris-schema-',DATABASE()),30)").scalar()
+        if lock != 1:
+            raise RuntimeError("Could not acquire schema migration lock")
+        try:
+            for sql in Path(__file__).with_name("schema.sql").read_text(encoding="utf-8-sig").split(";"):
+                if sql.strip():
+                    try:
+                        conn.exec_driver_sql(sql)
+                    except DBAPIError as exc:
+                        if exc.orig.args[0] not in (1060, 1061):
+                            raise
+            normalize(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.exec_driver_sql("SELECT RELEASE_LOCK(CONCAT('iris-schema-',DATABASE()))")
 
 class Database:
     def __init__(self, conn):
@@ -97,7 +155,7 @@ class Database:
 
 
 # Queue requests before dispatching blocking work. Leave one connection for expiry.
-_slots = asyncio.Semaphore(9)
+_slots = asyncio.Semaphore(POOL_SIZE - 1)
 
 
 async def slot():

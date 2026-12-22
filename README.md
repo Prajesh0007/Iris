@@ -104,3 +104,129 @@ $env:DB_NAME = "Iris_demo"
 In a second terminal in `frontend`, run `npm.cmd ci` and `npm.cmd run dev`. Open `http://localhost:5173/` and verify `http://localhost:5173/api/health`. Port 3001 serves the API and reports its health endpoint at the root. If you need to change the backend port, also set `BACKEND_URL` in the frontend terminal before starting Vite.
 
 The seed script prints the demo teacher and student credentials. It creates a class, attendance, resources, an assignment, an event, a notice, a draft assessment, published assessments, an interview, and a graded attempt. Running it again keeps the demo data. Use `.\.venv\Scripts\python.exe demo_seed.py --reset` only when you want to remove the demo data, then seed again. Restart the backend without the database override when returning to your regular local database.
+
+## Database normalization and teacher administration (Windows)
+
+The versioned migration in backend/normalization.py is run from db.migrate()
+after the original schema. Back up the configured database and rehearse on a
+restored copy before upgrading an installation. The migration retains existing
+rows and original orphan identifiers in legacy_* columns. Unresolved audience
+identifiers remain in class_key with a NULL foreign key, and cannot grant
+student access. Existing legacy assessment and grading snapshots remain readable
+where the current workflow supports them.
+
+The local schema uses roles, indexed class memberships, normalized class,
+department and year audience tables, correct-choice relations, per-question
+attempt responses and review flags. MySQL foreign keys protect relationships
+to users, classes, assessments, question options and assignment records.
+Legacy JSON and text columns are kept for historical compatibility and older
+consumers. Deployment migrations must be run explicitly on a backed-up
+database before the Vercel serverless release. The health route checks the
+normalization marker and representative normalized tables.
+
+Teachers and students share the users table. Teacher access is granted by
+an administrator after verifying the person's institutional identity.
+
+From the project backend folder on Windows, register the account via the
+Student form, then run:
+
+    .\.venv\Scripts\python.exe role.py teacher teacher@example.org
+
+The role command approves the account and revokes its existing sessions in a
+transaction. The account then signs in using the Teacher selector and its
+original password. To change the same account back to student:
+
+    .\.venv\Scripts\python.exe role.py student teacher@example.org
+
+Teacher registration is deliberately disabled. Google sign-in for a teacher
+requires an already approved teacher account with its Google identity linked
+through Account connections. Google OAuth configuration is separate from
+database connectivity.
+
+## Production readiness
+
+The application uses the same MySQL database and PyMySQL runtime driver on
+all hosts. When running remotely in production (including Vercel), the
+backend requires TLS with server certificate and hostname verification.
+For a private database CA, set DB_TLS_CA_FILE to an accessible certificate
+file. DB_TLS=true also enables verified TLS in development. Local socket
+and loopback connections keep their local connection behavior.
+
+Vercel-mode authentication requires registration approval and issues Secure,
+HttpOnly, SameSite session cookies. The deployed runtime must have the
+configured database environment variables and the normalized migration must
+be applied to the database before release. The public health endpoint checks
+the migration version, not just the connection.
+
+Persistent servers retain their background cleanup task. Serverless requests
+reconcile expired attempts when an authorized student or teacher opens the
+catalog, progress or results. For unattended expiry and session cleanup,
+configure a scheduled GET to /api/internal/maintenance and provision
+CRON_SECRET as an environment secret. The endpoint requires an exact
+Authorization: Bearer token and is disabled when the secret is absent.
+Select a scheduling interval compatible with the deployment plan and
+assessment deadlines. Each invocation processes up to 100 pending attempts.
+No scheduler or production secret is provisioned by this repository change.
+
+The application exposes the current file upload limit through /api/config.
+Vercel uses 3 MB raw files to keep the encoded JSON under its standard
+function body limit. Persistent deployments retain 5 MB. Existing larger
+stored attachments remain downloadable through streaming responses.
+
+Local checks, from the project root:
+
+    npm.cmd run check --prefix frontend
+    npm.cmd run build
+    npm.cmd run test:unit --prefix backend
+    npm.cmd test --prefix backend
+    npm.cmd run test:migration --prefix backend
+    npm.cmd run test:production --prefix backend
+
+Browser checks use an installed Chromium and isolated local databases.
+Set CHROMIUM_PATH as needed. Run the development workflow with
+npm.cmd run test:browser --prefix backend. After building, set
+IRIS_TEST_BUILD=1 and repeat that command for the production bundle with
+the frontend service's Vercel security headers applied by local preview.
+The test harness rejects a nonlocal database endpoint and creates/drops
+only its own uniquely named test databases.
+
+The frontend Vercel service includes CSP, frame protection, referrer,
+content-type, permissions and cross-origin opener response headers. Validate
+these in the actual preview deployment before production. Live Google OAuth
+requires separate provider configuration and should be checked there.
+
+
+### TiDB Cloud Starter deployment
+
+The Vercel TiDB Cloud integration (General framework) supplies TIDB_HOST,
+TIDB_PORT, TIDB_USER, TIDB_PASSWORD and TIDB_DATABASE. Iris uses these
+variables together when DB_HOST and DB_SOCKET are unset. Explicit MySQL DB_*
+settings continue to work for local development. The TiDB connection requires
+TLS with certificate and hostname verification, and defaults to port 4000.
+An optional DB_TLS_CA_FILE can identify a trusted CA bundle on the runtime.
+Never commit credentials or use production database credentials in the test
+harness.
+
+Create a fresh MySQL-compatible Starter database for production and a separate
+empty database for preview or testing. Initialize the selected database
+before deploying:
+
+```sh
+cd backend
+npm run migrate
+```
+
+For a local administration shell targeting the hosted database, explicitly
+set DB_HOST and DB_SOCKET to empty before loading the five TIDB_* values
+through the operator's secure environment. Ensure the selected database is
+the expected hosted database. Run the same migration command again to verify
+idempotency. Use an appropriately authorized migration identity for DDL.
+Verify /api/health on the resulting isolated preview and production after
+release. Use npm run approve -- teacher teacher@example.org only after the
+teacher has registered and their identity and access have been verified.
+
+The migration uses Python JSON parsing and parameterized inserts rather than
+JSON_TABLE. Assessment starts take an exclusive row lock so TiDB enforces
+the same edit/start consistency. The hosted connection pool uses five slots
+per instance, zero overflow, pre-ping and 180-second connection recycling.
+Free-tier usage limits and quota exhaustion must be monitored.

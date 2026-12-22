@@ -13,7 +13,7 @@ test("Teacher invitation, administrator approval, role isolation and session rev
   async function request(path, data, cookie = "") {
     return fetch(base + path, {
       method: data === undefined ? "GET" : "POST",
-      headers: { cookie, "X-Iris": "1", "Content-Type": "application/json" },
+      headers: { cookie, "X-Iris": "1", "Content-Type": "application/json", Connection: "close" },
       body: data === undefined ? undefined : JSON.stringify(data),
       signal: AbortSignal.timeout(10000),
     });

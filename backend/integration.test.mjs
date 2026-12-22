@@ -272,7 +272,7 @@ test("Iris authenticated workflows on a disposable database", async (t) => {
     "Expired sessions can still sign out and clear the cookie",
     async () => {
       await db.query(
-        "UPDATE sessions SET expires=NOW() WHERE user_id=(SELECT id FROM users WHERE email=?)",
+        "UPDATE sessions SET expires=UTC_TIMESTAMP() WHERE user_id=(SELECT id FROM users WHERE email=?)",
         [email],
       );
       await student("auth/me", undefined, 401);

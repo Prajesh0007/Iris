@@ -2,13 +2,14 @@
 import secrets
 from typing import Annotated, Literal
 
-import bcrypt
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field
 
-from auth import Account, Email, auth_limit, address, digest
+import features
+from auth import Account, Email, address, auth_limit, digest, hash_password
 from db import DB, Database, Model, Title, check, engine, env, uid
 from normalization import columns
+from notifications import send, send_grouped
 
 VERSION = "2026-12-administration-v1"
 router = APIRouter()
@@ -95,8 +96,8 @@ def create_initial_admin(data: InitialAdmin, request: Request):
     auth_limit("admin-setup", address(request), 5)
     configured = env("IRIS_ADMIN_SETUP_KEY", "")
     check(len(configured) >= 32, 503, "Administrator setup is unavailable.")
-    check(secrets.compare_digest(data.setup_key, configured), 403, "Invalid setup key.")
-    check(len(data.password.encode()) <= 72, 400, "Use at most 72 bytes.")
+    check(secrets.compare_digest(data.setup_key.encode(), configured.encode()), 403, "Invalid setup key.")
+    hashed = hash_password(data.password, data.email, data.name)
     with engine.begin() as conn:
         db = Database(conn)
         # The role row serializes concurrent setup attempts across instances.
@@ -104,16 +105,27 @@ def create_initial_admin(data: InitialAdmin, request: Request):
         check(not db.one("SELECT id FROM users WHERE role='admin' LIMIT 1"), 409, "Administrator setup is complete.")
         check(not db.one("SELECT id FROM users WHERE email=%s", data.email), 409,
               "This email already has an account. Use a different email for initial setup.")
-        hashed = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
         db.run("INSERT INTO users(id,name,email,password_hash,role,approved,suspended) VALUES(%s,%s,%s,%s,'admin',TRUE,FALSE)", uid(), data.name, data.email, hashed)
     return {"created": True}
 
 
+ACCOUNT_STATES = {
+    "all": "",
+    "pending": " AND NOT approved AND NOT suspended",
+    "suspended": " AND suspended",
+    "student": " AND role='student'",
+    "teacher": " AND role='teacher'",
+}
+
+
 @router.get("/admin/accounts")
-def accounts(user: Admin, db: DB, search: str = "", page: int = 1):
+def accounts(
+    user: Admin, db: DB, search: str = "", page: int = 1,
+    state: Literal["all", "pending", "suspended", "student", "teacher"] = "all",
+):
     check(1 <= page <= 10000 and len(search) <= 200, 400, "Invalid search.")
     term = "%" + search.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-    condition = " WHERE (LOWER(name) LIKE %s ESCAPE '!' OR LOWER(email) LIKE %s ESCAPE '!')"
+    condition = " WHERE (LOWER(name) LIKE %s ESCAPE '!' OR LOWER(email) LIKE %s ESCAPE '!')" + ACCOUNT_STATES[state]
     total = db.one("SELECT COUNT(*) total FROM users" + condition, term, term)["total"]
     rows = db.all("SELECT id,name,email,role,approved,suspended,created_at FROM users" + condition + " ORDER BY created_at DESC,id LIMIT 50 OFFSET %s", term, term, (page-1)*50)
     counts = db.one("""SELECT COUNT(*) total,
@@ -168,14 +180,17 @@ def revoke(key: str, user: Admin, db: DB):
 @router.post("/auth/teacher-invitation", status_code=201)
 def accept(data: AcceptInvite, request: Request, db: DB):
     auth_limit("teacher-invitation", address(request), 10)
-    check(len(data.password.encode()) <= 72, 400, "Use at most 72 bytes.")
+    hashed = hash_password(data.password, data.email, data.name)
     row = db.one("""SELECT id,email,created_by FROM teacher_invitations WHERE token_digest=%s AND email=%s
         AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>UTC_TIMESTAMP() FOR UPDATE""", digest(data.token), data.email)
     check(row, 400, "This invitation is invalid, expired or already used.")
     check(not db.one("SELECT id FROM users WHERE email=%s", row["email"]), 409, "An account already exists. Contact your administrator.")
-    hashed = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
     db.run("INSERT INTO users(id,name,email,password_hash,role,approved) VALUES(%s,%s,%s,%s,'teacher',FALSE)", uid(), data.name, row["email"], hashed)
     db.run("UPDATE teacher_invitations SET accepted_at=UTC_TIMESTAMP() WHERE id=%s", row["id"])
+    send_grouped(
+        db, row["created_by"], "teacher-accounts", "account",
+        lambda n: f"{n} invited teacher{'s' if n > 1 else ''} awaiting approval", "Accounts",
+    )
     return {"pending": True}
 
 
@@ -201,3 +216,66 @@ def change_account(key: str, data: AccountChange, user: Admin, db: DB):
         db.run("UPDATE users SET role=%s,approved=TRUE WHERE id=%s", new_role, key)
     db.run("DELETE FROM sessions WHERE user_id=%s", key)
     audit(db, user, target["email"], action)
+
+
+@router.post("/admin/accounts/{key}/reset", status_code=201)
+def issue_reset(key: str, user: Admin, db: DB):
+    """Create a private, single-use password link. The token is returned once."""
+    features.require(db)
+    target = db.one("SELECT email,role,suspended FROM users WHERE id=%s FOR UPDATE", key)
+    check(target, 404, "Account not found.")
+    check(target["role"] != "admin", 403, "Administrator access can only be changed by the operator.")
+    check(not target["suspended"], 409, "Restore this account before issuing a password link.")
+    token = secrets.token_urlsafe(32)
+    db.run("DELETE FROM password_resets WHERE user_id=%s", key)
+    db.run("""INSERT INTO password_resets(user_id,token_digest,created_at,expires_at)
+        VALUES(%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 24 HOUR))""", key, digest(token))
+    audit(db, user, target["email"], "password_link_issued")
+    return {"token": token}
+
+
+@router.get("/admin/overview")
+def overview(user: Admin, db: DB):
+    counts = db.one("""SELECT
+        (SELECT COUNT(*) FROM users WHERE role='student' AND approved AND NOT suspended) students,
+        (SELECT COUNT(*) FROM users WHERE role='teacher' AND approved AND NOT suspended) teachers,
+        (SELECT COUNT(*) FROM users WHERE NOT approved AND NOT suspended) pending,
+        (SELECT COUNT(*) FROM classes) classes,
+        (SELECT COUNT(*) FROM exams WHERE archived=0 AND publication_state='published' AND owner_id IS NOT NULL) assessments,
+        (SELECT COUNT(DISTINCT user_id) FROM sessions WHERE expires>NOW()) signedIn""")
+    # Submission times are stored as ISO text, which sorts chronologically.
+    days = db.all("""SELECT LEFT(submitted_at,10) day,COUNT(*) total FROM submissions
+        WHERE submitted_at>=DATE_FORMAT(DATE_SUB(UTC_DATE(),INTERVAL 13 DAY),'%%Y-%%m-%%d')
+        GROUP BY LEFT(submitted_at,10) ORDER BY day""")
+    return {"counts": counts, "submissions": days, "upgraded": features.ready(db)}
+
+
+@router.post("/admin/database/upgrade")
+def upgrade_database(user: Admin, db: DB):
+    """Create the additive campus tables. Existing tables and rows are not changed."""
+    auth_limit("database-upgrade", user["id"], 5)
+    # Signing in read the users table in this transaction. End it first, because
+    # creating a table that references users waits for every open reader.
+    db.run("COMMIT")
+    applied = features.upgrade()
+    if applied:
+        audit(db, user, user["email"], "database_upgraded")
+    return {"applied": applied}
+
+
+class Broadcast(Model):
+    title: Title
+    message: str = Field(default="", max_length=500)
+    audience: Literal["everyone", "students", "teachers"]
+
+
+@router.post("/admin/broadcast", status_code=201)
+def broadcast(data: Broadcast, user: Admin, db: DB):
+    features.require(db)
+    roles = {"everyone": "role IN ('student','teacher')", "students": "role='student'", "teachers": "role='teacher'"}
+    users = [row["id"] for row in db.all(
+        "SELECT id FROM users WHERE NOT suspended AND approved AND " + roles[data.audience]
+    )]
+    send(db, users, "announcement", data.title, data.message)
+    audit(db, user, data.audience, "broadcast_sent")
+    return {"recipients": len(users)}

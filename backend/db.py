@@ -100,6 +100,8 @@ engine = create_engine(
         "connect_timeout": 5,
         "read_timeout": 30,
         "write_timeout": 30,
+        # CURRENT_TIMESTAMP and NOW() are UTC everywhere, whatever the server default.
+        "init_command": "SET time_zone='+00:00'",
     },
     pool_pre_ping=True,
     pool_recycle=180,
@@ -118,6 +120,7 @@ def require_database_configuration(dialect, connection_record, args, kwargs):
 
 def migrate():
     from administration import migrate as migrate_administration
+    from features import migrate as migrate_features
     from normalization import normalize
 
     with engine.connect() as conn:
@@ -134,6 +137,7 @@ def migrate():
                             raise
             normalize(conn)
             migrate_administration(conn)
+            migrate_features(conn)
             conn.commit()
         except Exception:
             conn.rollback()

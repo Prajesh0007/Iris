@@ -14,8 +14,12 @@ import administration
 import assessments
 import auth
 import campus
+import features
 import google_login
-from db import DatabaseUnavailable, check, engine, migrate
+import notebook
+import notifications
+from auth import Account
+from db import DB, DatabaseUnavailable, check, engine, migrate
 from normalization import VERSION
 
 logger = logging.getLogger(__name__)
@@ -64,7 +68,15 @@ app = FastAPI(
     openapi_url=None,
     redirect_slashes=False,
 )
-for routes in (auth.router, google_login.router, assessments.router, campus.router, administration.router):
+for routes in (
+    auth.router,
+    google_login.router,
+    notifications.router,
+    notebook.router,
+    assessments.router,
+    campus.router,
+    administration.router,
+):
     app.include_router(routes, prefix="/api")
 
 
@@ -91,6 +103,11 @@ def root():
 @app.get("/api/config")
 def config():
     return {"maxUploadBytes": campus.upload_limit()}
+
+
+@app.get("/api/features")
+def available_features(user: Account, db: DB):
+    return {"campus": features.ready(db)}
 
 
 @app.get("/api/internal/maintenance")

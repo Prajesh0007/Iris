@@ -1,5 +1,6 @@
 import hashlib
 import ipaddress
+import re
 import secrets
 import threading
 import time
@@ -9,6 +10,7 @@ import bcrypt
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AfterValidator, EmailStr, Field
 
+import features
 from db import DB, Model, Title, check, engine, env, uid
 
 router = APIRouter(prefix="/auth")
@@ -28,6 +30,38 @@ class Register(Login):
     name: Title
     role: Literal["student"]
     password: str = Field(min_length=12, max_length=72)
+
+
+COMMON = ("password", "qwerty", "qwertyuiop", "letmein", "welcome", "iloveyou", "abc", "admin", "administrator", "iris")
+
+
+def hash_password(password, *personal):
+    """Validate a new password, then hash it."""
+    check(len(password.encode()) <= 72, 400, "Use at most 72 bytes")
+    lowered = password.casefold()
+    check(len(set(lowered)) >= 5, 400, "Use a password with more varied characters.")
+    # Strip digits and symbols so "Password123456!" is still recognised.
+    core = re.sub(r"[\W\d_]+", "", lowered)
+    check(core, 400, "Include some letters in your password.")
+    check(
+        not any(core in (word, word * 2) for word in COMMON),
+        400,
+        "This password is too common. Choose a longer phrase.",
+    )
+    names = {part.casefold() for value in personal for part in re.split(r"[@\s]", value)[:1]}
+    check(
+        not any(len(name) >= 4 and core == re.sub(r"[\W\d_]+", "", name) for name in names),
+        400,
+        "Do not use your name or email address as your password.",
+    )
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def matches(password, hashed):
+    try:
+        return bcrypt.checkpw(password.encode(), hashed.encode() if hashed else dummy) and bool(hashed)
+    except ValueError:
+        return False
 
 
 # Fixed windows for the single-worker deployment. Reserve before expensive hashing.
@@ -105,6 +139,18 @@ def allowed(user):
     return not user.get("suspended", False) and (user["approved"] or (user["role"] == "student" and not approval))
 
 
+BROWSERS = (("Edg", "Edge"), ("OPR", "Opera"), ("Firefox", "Firefox"), ("Chrome", "Chrome"), ("Safari", "Safari"))
+SYSTEMS = (("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Mac OS", "macOS"), ("CrOS", "ChromeOS"), ("Linux", "Linux"))
+
+
+def device(request):
+    """Coarse label for the account page. The full user agent is not stored."""
+    agent = request.headers.get("user-agent", "")
+    browser = next((name for key, name in BROWSERS if key in agent), "Unknown browser")
+    system = next((name for key, name in SYSTEMS if key in agent), "")
+    return browser + (" on " + system if system else "")
+
+
 def session(db, user, response, request):
     # Retire the browser's previous session before replacing its cookie.
     previous = request.cookies.get("iris_session")
@@ -116,6 +162,12 @@ def session(db, user, response, request):
         digest(token),
         user["id"],
     )
+    if features.ready(db):
+        db.run(
+            "INSERT INTO session_details(digest,created_at,device) VALUES(%s,UTC_TIMESTAMP(),%s)",
+            digest(token),
+            device(request),
+        )
     response.set_cookie(
         "iris_session",
         token,
@@ -130,9 +182,8 @@ def session(db, user, response, request):
 
 @router.post("/register", status_code=201)
 def register(data: Register, db: DB, response: Response, request: Request):
-    check(len(data.password.encode()) <= 72, 400, "Use at most 72 bytes")
+    hashed = hash_password(data.password, data.email, data.name)
     user = {"id": uid(), "name": data.name, "email": data.email, "role": "student"}
-    hashed = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
     db.run(
         "INSERT INTO users(id,name,email,password_hash,role) VALUES(%s,%s,%s,%s,%s)",
         user["id"],
@@ -141,7 +192,17 @@ def register(data: Register, db: DB, response: Response, request: Request):
         hashed,
         "student",
     )
-    return {"pending": True} if approval else session(db, user, response, request)
+    if approval:
+        # Imported here because notifications depends on this module.
+        from notifications import send_grouped
+
+        for admin in db.all("SELECT id FROM users WHERE role='admin' AND NOT suspended"):
+            send_grouped(
+                db, admin["id"], "registrations", "account",
+                lambda n: f"{n} new account{'s' if n > 1 else ''} awaiting approval", "Accounts",
+            )
+        return {"pending": True}
+    return session(db, user, response, request)
 
 
 @router.post("/login")
@@ -151,13 +212,7 @@ def login(data: Login, db: DB, response: Response, request: Request):
         "SELECT id,name,email,role,password_hash,approved,suspended FROM users WHERE email=%s",
         data.email,
     )
-    try:
-        valid = bcrypt.checkpw(
-            data.password.encode(),
-            user["password_hash"].encode() if user and user["password_hash"] else dummy,
-        )
-    except ValueError:
-        valid = False
+    valid = matches(data.password, user["password_hash"] if user else "")
     check(
         valid and user and data.role == user["role"],
         401,
@@ -231,4 +286,80 @@ def logout(request: Request, response: Response, db: DB):
     )
     response.delete_cookie(
         "iris_session", path="/api", secure=production, httponly=True, samesite="strict"
+    )
+
+
+class PasswordChange(Model):
+    current: str = Field(min_length=1, max_length=72)
+    password: str = Field(min_length=12, max_length=72)
+
+
+@router.post("/password", status_code=204)
+def change_password(data: PasswordChange, user: Account, db: DB, request: Request):
+    bucket = auth_limit("password", user["id"], 8)
+    row = db.one("SELECT password_hash FROM users WHERE id=%s FOR UPDATE", user["id"])
+    check(row["password_hash"], 409, "This account signs in with Google. Ask an administrator for a password link.")
+    check(matches(data.current, row["password_hash"]), 403, "Your current password is incorrect.")
+    check(data.password != data.current, 400, "Choose a password you are not already using.")
+    db.run("UPDATE users SET password_hash=%s WHERE id=%s", hash_password(data.password, user["email"], user["name"]), user["id"])
+    db.run("DELETE FROM sessions WHERE user_id=%s AND digest<>%s", user["id"], digest(request.cookies["iris_session"]))
+    release_login_limit(bucket)
+
+
+class PasswordReset(Model):
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    email: Email
+    password: str = Field(min_length=12, max_length=72)
+
+
+@router.post("/reset", status_code=204)
+def reset_password(data: PasswordReset, request: Request, db: DB):
+    """Redeem a single-use link issued by an administrator."""
+    auth_limit("reset", address(request), 10)
+    features.require(db)
+    row = db.one(
+        """SELECT r.user_id,u.email,u.name FROM password_resets r JOIN users u ON u.id=r.user_id
+        WHERE r.token_digest=%s AND r.expires_at>UTC_TIMESTAMP() FOR UPDATE""",
+        digest(data.token),
+    )
+    check(row and row["email"].lower() == data.email, 400, "This link is invalid, expired or already used.")
+    db.run("UPDATE users SET password_hash=%s WHERE id=%s", hash_password(data.password, row["email"], row["name"]), row["user_id"])
+    db.run("DELETE FROM password_resets WHERE user_id=%s", row["user_id"])
+    db.run("DELETE FROM sessions WHERE user_id=%s", row["user_id"])
+
+
+@router.get("/sessions")
+def sessions(user: Account, db: DB, request: Request):
+    details = features.ready(db)
+    rows = db.all(
+        "SELECT s.digest," + ("d.created_at,d.device" if details else "NULL created_at,NULL device")
+        + " FROM sessions s" + (" LEFT JOIN session_details d ON d.digest=s.digest" if details else "")
+        + " WHERE s.user_id=%s AND s.expires>NOW() ORDER BY s.expires DESC LIMIT 50",
+        user["id"],
+    )
+    current_digest = digest(request.cookies["iris_session"])
+    return [
+        {
+            # A prefix of the digest identifies the row and cannot be used to sign in.
+            "id": row["digest"][:16],
+            "device": row["device"] or "Unknown device",
+            "createdAt": row["created_at"].isoformat() + "Z" if row["created_at"] else None,
+            "current": row["digest"] == current_digest,
+        }
+        for row in rows
+    ]
+
+
+class SessionSelection(Model):
+    id: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
+
+
+@router.post("/sessions/revoke", status_code=204)
+def revoke_sessions(data: SessionSelection, user: Account, db: DB, request: Request):
+    """End one other session, or every other session when no id is given."""
+    db.run(
+        "DELETE FROM sessions WHERE user_id=%s AND digest<>%s AND digest LIKE %s",
+        user["id"],
+        digest(request.cookies["iris_session"]),
+        (data.id or "") + "%",
     )

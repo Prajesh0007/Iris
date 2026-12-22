@@ -8,6 +8,10 @@
     "frontend": {
       "root": "frontend",
       "framework": "vite",
+      "rewrites": [
+        { "source": "/admin", "destination": "/index.html" },
+        { "source": "/admin/setup", "destination": "/index.html" }
+      ],
       "headers": [
         {
           "source": "/(.*)",

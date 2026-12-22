@@ -25,6 +25,7 @@ import Dashboard from "./Dashboard";
 import WorkspaceMotion from "./WorkspaceMotion";
 import { Catalog, Results } from "./Assessments";
 import Administration, { invitationToken, TeacherInvitation } from "./Administration";
+import InitialAdminSetup from "./InitialAdminSetup";
 const Campus = lazy(() => import("./Campus"));
 const IrisScene = lazy(() => import("./IrisScene"));
 const pages = {
@@ -61,7 +62,7 @@ function Brand() {
   );
 }
 function Auth({ done }: { done: (u: User) => void }) {
-  const [role, choose] = useState<User["role"]>("student"),
+  const [role, choose] = useState<User["role"]>(window.location.pathname.startsWith("/admin") ? "admin" : "student"),
     [create, signup] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -264,6 +265,7 @@ export default function App() {
       window.removeEventListener("pageshow", onRestore);
     };
   }, [sessionCheck]);
+  if (window.location.pathname === "/admin/setup") return <InitialAdminSetup />;
   if (user === undefined && sessionError)
     return (
       <main className="center stack">

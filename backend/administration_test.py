@@ -134,3 +134,45 @@ class AccessControlTest(TestCase):
             access.change_account(self.admin["id"], access.AccountChange(action="suspend"), self.admin, self.db)
         self.assertEqual(failure.exception.status_code, 403)
         self.db.run.assert_not_called()
+
+    @patch("administration.env", return_value="")
+    def test_initial_admin_setup_disabled_without_secret(self, _env):
+        with self.assertRaises(HTTPException) as failure:
+            with patch("administration.auth_limit"):
+                access.create_initial_admin(access.InitialAdmin(
+                    setup_key="s" * 32, name="Owner", email="owner@example.org",
+                    password="A long example password!"), SimpleNamespace())
+        self.assertEqual(failure.exception.status_code, 503)
+
+    @patch("administration.env", return_value="s" * 32)
+    @patch("administration.auth_limit")
+    @patch("administration.address", return_value="127.0.0.1")
+    def test_initial_admin_setup_one_time_and_locked(self, _address, _limit, _env):
+        data = access.InitialAdmin(setup_key="s" * 32, name="Owner",
+                                   email="owner@example.org", password="A long example password!")
+        connection = Mock()
+        transaction = Mock()
+        transaction.__enter__ = Mock(return_value=connection)
+        transaction.__exit__ = Mock(return_value=False)
+        with patch("administration.engine.begin", return_value=transaction):
+            self.db.one.side_effect = [{"code": "admin"}, None, None]
+            with patch("administration.Database", return_value=self.db):
+                self.assertEqual(access.create_initial_admin(data, SimpleNamespace()), {"created": True})
+                self.assertIn("FOR UPDATE", self.db.one.call_args_list[0].args[0])
+                self.assertIn("'admin',TRUE,FALSE", self.db.run.call_args.args[0])
+                self.db.reset_mock()
+                self.db.one.side_effect = [{"code": "admin"}, {"id": "already"}]
+                with self.assertRaises(HTTPException) as failure:
+                    access.create_initial_admin(data, SimpleNamespace())
+                self.assertEqual(failure.exception.status_code, 409)
+                self.db.run.assert_not_called()
+
+    @patch("administration.env", return_value="s" * 32)
+    @patch("administration.auth_limit")
+    @patch("administration.address", return_value="127.0.0.1")
+    def test_initial_admin_setup_rejects_wrong_key(self, _address, _limit, _env):
+        data = access.InitialAdmin(setup_key="x" * 32, name="Owner",
+                                   email="owner@example.org", password="A long example password!")
+        with self.assertRaises(HTTPException) as failure:
+            access.create_initial_admin(data, SimpleNamespace())
+        self.assertEqual(failure.exception.status_code, 403)

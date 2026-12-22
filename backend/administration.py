@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import Field
 
 from auth import Account, Email, auth_limit, address, digest
-from db import DB, Model, Title, check, uid
+from db import DB, Database, Model, Title, check, engine, env, uid
 from normalization import columns
 
 VERSION = "2026-12-administration-v1"
@@ -72,6 +72,41 @@ class AcceptInvite(Invite):
 
 class AccountChange(Model):
     action: Literal["approve", "suspend", "restore", "promote_teacher", "demote_student"]
+
+
+class InitialAdmin(Model):
+    setup_key: str = Field(min_length=32, max_length=256)
+    name: Title
+    email: Email
+    password: str = Field(min_length=12, max_length=72)
+
+
+@router.get("/auth/admin-setup")
+def admin_setup_status(db: DB):
+    configured = env("IRIS_ADMIN_SETUP_KEY", "")
+    if len(configured) < 32:
+        return {"available": False}
+    found = db.one("SELECT id FROM users WHERE role='admin' LIMIT 1")
+    return {"available": not bool(found)}
+
+
+@router.post("/auth/admin-setup", status_code=201)
+def create_initial_admin(data: InitialAdmin, request: Request):
+    auth_limit("admin-setup", address(request), 5)
+    configured = env("IRIS_ADMIN_SETUP_KEY", "")
+    check(len(configured) >= 32, 503, "Administrator setup is unavailable.")
+    check(secrets.compare_digest(data.setup_key, configured), 403, "Invalid setup key.")
+    check(len(data.password.encode()) <= 72, 400, "Use at most 72 bytes.")
+    with engine.begin() as conn:
+        db = Database(conn)
+        # The role row serializes concurrent setup attempts across instances.
+        check(db.one("SELECT code FROM roles WHERE code='admin' FOR UPDATE"), 503, "Administrator setup is unavailable.")
+        check(not db.one("SELECT id FROM users WHERE role='admin' LIMIT 1"), 409, "Administrator setup is complete.")
+        check(not db.one("SELECT id FROM users WHERE email=%s", data.email), 409,
+              "This email already has an account. Use a different email for initial setup.")
+        hashed = bcrypt.hashpw(data.password.encode(), bcrypt.gensalt()).decode()
+        db.run("INSERT INTO users(id,name,email,password_hash,role,approved,suspended) VALUES(%s,%s,%s,%s,'admin',TRUE,FALSE)", uid(), data.name, data.email, hashed)
+    return {"created": True}
 
 
 @router.get("/admin/accounts")

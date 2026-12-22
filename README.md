@@ -1,6 +1,6 @@
 # Iris
 
-Iris is a React and FastAPI workspace for classes, timed exams and asynchronous interviews. Teachers publish questions and review responses. Students see open assessments and work for their classes.
+Iris is a React and FastAPI workspace for classes, timed exams and asynchronous interviews. Teachers publish questions and review responses. Students see open assessments and work for their classes. Administrators approve accounts and look after the installation.
 
 ## Development
 
@@ -46,6 +46,29 @@ Teachers manage their own assessments and results. Classes, attendance, library 
 
 There is no server-side execution of student code, AI interviewer, camera monitoring or simulated browser lockdown. Google sign-in uses Google Identity Services and verified credentials. Users without a working password or linked Google identity need administrator-assisted account recovery.
 
+Teachers can also set exam conditions. All of them are optional.
+
+| Condition | What it does |
+| --- | --- |
+| Closing time | Nobody can start after it, and running attempts end at it. |
+| Access code | Students type it to start. Iris stores only a hash, so a forgotten code has to be replaced. |
+| Hide scores | Students see "Awaiting release" until the teacher releases the results. |
+| Record leaving the page | Iris counts how often the exam page is hidden and for how long. Students are told before they start. It cannot see what was opened instead, so treat it as a prompt for a conversation and not as proof. |
+
+**Scores and questions** under Manage shows the spread of scores and the average for each question. Results and attendance download as CSV.
+
+## Classroom tools
+
+- **Attendance** records Present, Late, Absent or Excused for each student and period. Opening a saved period loads its roll for correction. The attendance rate counts late as attended and leaves out excused sessions. Rates below 75% are marked.
+- **Assignments** can be graded with a score and feedback. An assignment can be deleted until someone hands in work.
+- **Library** resources can be grouped by topic. **Notices** can be normal, important or urgent.
+- **Calendar** combines events, assignment deadlines and exam openings in one month view.
+- **Notebook** is private to each person. Notes can be revised as cards that turn over.
+- **Notifications** tell students about new work, grades, released results and absences, and teachers about submissions. Open pages check for new ones every 45 seconds.
+- **Account** changes the password, lists signed-in devices, signs them out and sets the light or dark theme.
+
+These tools use tables that are added separately. See "Turning on the campus tools" in [ADMINISTRATION.md](ADMINISTRATION.md). Until then Iris keeps working and hides them.
+
 ## Upgrade and deployment
 
 - Old sessions are invalid. Previously self-assigned teachers require approval. Production also requires approval for existing students. Rotate database credentials from earlier deployments and remove any obsolete secrets.
@@ -64,6 +87,8 @@ npm test --prefix backend
 npm run test:browser --prefix backend
 ```
 
+`npm run test:unit`, `test:security`, `test:administration`, `test:migration`, `test:upgrade`, `test:campus`, `test:production`, `test:overload` and `test:compatibility` in backend cover the rest. Each suite uses its own port and temporary database, so a few can run at the same time. Set `IRIS_TEST_BUILD=1` to run the browser test against the production bundle with the headers from `vercel.json`.
+
 For an Express upgrade, stop the old service before starting Uvicorn on the same port. The old Node server bundle is no longer used.
 
 The integration tests need port 3198 and a test database user allowed to create and drop a temporary database. They use a random database name and remove it after the run. On the cloud development instance use the DB_SOCKET and DB_USER settings above with npm test --prefix backend.
@@ -81,7 +106,7 @@ For a deployed instance, check `/api/health` before testing registration. A JSON
 
 ## Assessment workspace and demo
 
-The Overview shows live assessments, agenda items, submissions and grades. The warm workspace uses the existing Three.js, GSAP and ScrollTrigger dependencies. The decorative scene is lazy-loaded and stops drawing when offscreen. Scroll effects respect reduced motion. The timed exam uses stable controls and a short transition between questions.
+The Overview shows live assessments, agenda items, submissions and grades. The interface is deliberately minimal: white, soft greys and near-black, with one iris blue for links, selection, focus and data. Amber and red appear only for warnings and problems. The colours of both themes are tokens at the top of `frontend/src/index.css`. The Three.js scenes in `IrisScene.tsx` are decorative: they load separately, stop drawing when nothing moves or when they are offscreen, and stay still when the device asks for reduced motion. The bars on the Overview are the person's own latest scores. BlurText, CountUp and TiltedCard come from React Bits, with their licences in `frontend/src/vendor/react-bits`. Charts are flat on purpose, because depth distorts values, and each one has a table view.
 
 Teacher tools include drafts, editing before a first attempt, duplication, archiving, question ordering, tags and previews. Published questions are fixed after the first attempt. Exact short answers ignore case and surrounding spaces. Multiple answers can use exact matching or proportional credit for a selection containing only correct options. Wrong answers can carry an integer penalty and the final score cannot drop below zero. Written and coding questions still require teacher review.
 

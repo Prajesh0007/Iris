@@ -7,6 +7,14 @@ import { chromium } from "playwright-core";
 import { startTestServer, pythonExecutable } from "./test-server.mjs";
 import { createServer, preview } from "../frontend/node_modules/vite/dist/node/index.js";
 
+// What the page says, so a failure explains itself.
+const situation = (page) => page.evaluate(() => JSON.stringify({
+  page: document.title + " " + location.pathname + location.hash,
+  headings: [...document.querySelectorAll("h1, h2")].map((el) => el.textContent).slice(0, 4),
+  messages: [...document.querySelectorAll("[role=alert], [role=status]")].map((el) => el.textContent),
+  invalid: [...document.querySelectorAll("body :invalid[name]")].map((el) => el.name + ": " + el.validationMessage),
+}));
+
 test("Student and teacher workflows in Chromium", async (t) => {
   const { database } = await startTestServer(t, 3199);
   process.env.BACKEND_URL = "http://127.0.0.1:3199";
@@ -48,7 +56,8 @@ test("Student and teacher workflows in Chromium", async (t) => {
         });
         page.on("pageerror", (e) => errors.push(e.message));
         page.on("dialog", (d) => d.accept());
-        const response = await page.goto(url);
+        // Vite prepares its dependencies on the first visit, which can take a while.
+        const response = await page.goto(url, { timeout: 60000 });
         assert.equal(response.status(), 200);
         if (productionBundle) {
           const headers = response.headers();
@@ -60,10 +69,17 @@ test("Student and teacher workflows in Chromium", async (t) => {
           page,
           click: (name) =>
             page.getByRole("button", { name, exact: true }).click(),
+          // On a phone, the less used pages and Sign out wait behind "More".
+          async open(name) {
+            const link = page.locator("aside").getByRole("button", { name, exact: true });
+            if (!(await link.isVisible())) await page.getByRole("button", { name: "More", exact: true }).click();
+            await link.click();
+          },
           fill: (name, value) =>
-            page.locator('[name="' + name + '"]').fill(value),
+            page.locator('body [name="' + name + '"]').fill(value),
           see: (text) =>
-            page.getByText(text, { exact: true }).first().waitFor(),
+            page.getByText(text, { exact: true }).first().waitFor()
+              .catch(async () => assert.fail("Expected \"" + text + "\" on " + (await situation(page)))),
           async fit() {
             assert.ok(
               await page.evaluate(
@@ -88,9 +104,12 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await c.page
       .getByRole("heading", { name: "Overview", exact: true })
       .waitFor();
-    await c.click("Exams");
+    await c.open("Exams");
     await c.see("No exams yet");
     await c.fit();
+    // Back returns to the page shown after signing in, whose address names no page.
+    await c.page.goBack();
+    await c.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
   }
   await signup(student, email);
   await signup(teacher, "staff@example.org");
@@ -108,7 +127,8 @@ test("Student and teacher workflows in Chromium", async (t) => {
   const { click, fill, page } = teacher;
   async function save() {
     await click("Save");
-    await page.locator("form").waitFor({ state: "detached" });
+    await page.locator("form").waitFor({ state: "detached" })
+      .catch(async () => assert.fail("The form stayed open on " + (await situation(page))));
     await teacher.fit();
   }
   await click("Classes");
@@ -121,7 +141,15 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await page.selectOption("[name=classId]", { label: "Lab" });
   await fill("date", "2026-01-01");
   await fill("period", "2");
-  await page.check("[name=present]");
+  await page.getByRole("radio", { name: "Late", exact: true }).check();
+  await save();
+  // Opening the same period again starts from the saved roll.
+  await click("Take attendance");
+  await fill("date", "2026-01-01");
+  await fill("period", "2");
+  await teacher.see("This period already has a roll. Saving replaces it.");
+  assert.ok(await page.getByRole("radio", { name: "Late", exact: true }).isChecked());
+  await page.getByRole("radio", { name: "Present", exact: true }).check();
   await save();
   const future = new Date(Date.now() + 864000000).toISOString().slice(0, 16);
   const file = {
@@ -141,13 +169,14 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await fill("description", "Read carefully");
     if (name === "Calendar") await fill("date", future);
     if (name === "Assignments") await fill("deadline", future);
+    if (name === "Notices") await page.selectOption("[name=classId]", { label: "All students" });
     if (["Assignments", "Library"].includes(name)) {
       await page.selectOption("[name=classId]", { label: "Lab" });
       await page.setInputFiles("[name=file]", file);
     }
     await save();
     await teacher.see("Test " + name);
-    await student.click(name);
+    await student.open(name);
     await student.see("Test " + name);
     await student.fit();
   }
@@ -157,8 +186,17 @@ test("Student and teacher workflows in Chromium", async (t) => {
   });
   await student.click("Submit work");
   await student.page.getByText(/solution.txt/).waitFor();
-  await student.click("Attendance");
-  await student.page.getByText(/Present/).waitFor();
+  await click("Assignments");
+  await click("Refresh");
+  await fill("score", "8");
+  await fill("feedback", "Clear working");
+  await click("Save grade");
+  await teacher.see("8 / 10");
+  await student.click("Refresh");
+  await student.see("8 / 10");
+  await student.see("Clear working");
+  await student.open("Attendance");
+  await student.page.locator("td .pill").getByText("Present", { exact: true }).waitFor();
   await student.fit();
   for (const kind of ["interview", "exam"]) {
     const exam = kind === "exam";
@@ -172,6 +210,8 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await fill("points0", "5");
     await fill("prompt0", "Question");
     if (exam) {
+      await fill("code", "Room 12");
+      await page.check("[name=focus]");
       for (let i = 0; i < 4; i++)
         await page.locator("[name=option0]").nth(i).fill(String(i));
       await page.locator("[name=correct0]").first().check();
@@ -192,7 +232,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
       await question3.getByLabel("Scoring").selectOption("partial");
       await click("Save draft");
       await page
-        .locator("article")
+        .locator(".exam-card")
         .filter({ hasText: "Test exam" })
         .getByText("Draft", { exact: true })
         .waitFor();
@@ -201,8 +241,17 @@ test("Student and teacher workflows in Chromium", async (t) => {
     }
     await click("Publish " + kind);
     await teacher.see("Test " + kind);
-    await student.click(name);
+    await student.open(name);
     await student.click("View details");
+    if (exam) {
+      const begin = student.page.getByRole("button", { name: "Start exam", exact: true });
+      await student.see("Your teacher can see how often you leave this page and for how long.");
+      assert.ok(await begin.isDisabled(), "an exam with a code needs the code first");
+      await student.fill("accessCode", "Room 13");
+      await begin.click();
+      await student.page.getByRole("dialog").getByRole("alert").waitFor();
+      await student.fill("accessCode", "Room 12");
+    }
     await student.click("Start " + kind);
     if (exam) await student.page.locator("input[type=radio]").first().check();
     else await student.page.locator("textarea").fill("My explanation");
@@ -226,7 +275,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
       await student.see("Not saved to Iris");
       await student.page.unroute(autosave);
       await student.page.reload();
-      await student.click("Exams");
+      await student.open("Exams");
       await student.click("Resume");
       await student.page
         .getByRole("dialog")
@@ -266,6 +315,81 @@ test("Student and teacher workflows in Chromium", async (t) => {
       await student.see("4 / 5");
     }
   }
+  await click("Exams");
+  await click("Manage");
+  await click("Scores and questions");
+  await teacher.see("How scores are spread");
+  await teacher.see("Pass mark 60%");
+  await teacher.fit();
+
+  await student.open("Notebook");
+  await student.click("New note");
+  await student.fill("title", "What does CSS describe?");
+  await student.fill("body", "How a page looks");
+  await student.click("Save note");
+  await student.see("What does CSS describe?");
+  await student.fit();
+  await student.click("Revise as cards");
+  await student.click("Show answer");
+  await student.page.getByRole("button", { name: "Show question", exact: true }).waitFor();
+  await student.fit();
+  // The browser's own back button moves between pages.
+  await student.page.goBack();
+  await student.page.getByRole("heading", { name: "Results", exact: true }).waitFor();
+  await student.page.getByRole("button", { name: /^Notifications, \d+ unread$/ }).click();
+  await student.click("Mark all as read");
+  await student.page.getByRole("button", { name: "Notifications, none unread" }).waitFor();
+  await student.click("See all notifications");
+  await student.page.getByRole("heading", { name: "Notifications", exact: true }).first().waitFor();
+  await student.fit();
+
+  await page.getByRole("button", { name: /^Account, / }).click();
+  await page.getByRole("radio", { name: "Dark", exact: true }).check();
+  await page.reload();
+  await page.getByRole("heading", { name: "Account", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
+  await teacher.fit();
+
+  // An administrator turns a forgotten password into a one-time link.
+  const administrator = await client(390);
+  await administrator.click("New to Iris? Create a student account");
+  await administrator.fill("name", "Operator");
+  await administrator.fill("email", "operator@example.org");
+  await administrator.fill("password", password);
+  await administrator.click("Create account");
+  await administrator.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  execFileSync(pythonExecutable, ["role.py", "admin", "operator@example.org"], { env: { ...process.env, DB_NAME: database } });
+  await administrator.page.goto(url + "/admin");
+  await administrator.page.getByRole("heading", { name: "Administrator sign in" }).waitFor();
+  await administrator.fill("email", "operator@example.org");
+  await administrator.fill("password", password);
+  await administrator.click("Sign in as administrator");
+  await administrator.see("The database is up to date.");
+  await administrator.fit();
+  await administrator.click("Announcements");
+  await administrator.fill("title", "Library opens late");
+  await administrator.click("Send announcement");
+  await administrator.see("Sent to 2 people.");
+  await administrator.fit();
+  await administrator.click("Accounts");
+  await administrator.click("Create password link for staff");
+  const link = await administrator.page.getByLabel("Private link").inputValue();
+  await administrator.fit();
+  const visitor = await client(390);
+  await visitor.page.goto(link);
+  await visitor.page.reload();
+  await visitor.fill("email", "staff@example.org");
+  const replacement = randomUUID();
+  for (const field of await visitor.page.locator("input[type=password]").all()) await field.fill(replacement);
+  await visitor.click("Change password");
+  await visitor.click("Go to sign in");
+  await visitor.click("teacher");
+  await visitor.fill("email", "staff@example.org");
+  await visitor.fill("password", replacement);
+  await visitor.click("Sign in");
+  await visitor.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await visitor.fit();
+
   const second = await student.page.context().newPage();
   const sessionEndpoint = "**/api/auth/me";
   await second.route(sessionEndpoint, (route) =>
@@ -286,7 +410,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await second.unroute(sessionEndpoint);
   await second.getByRole("button", { name: "Retry connection" }).click();
   await second.getByText("Test exam", { exact: true }).waitFor();
-  await student.click("Sign out");
+  await student.open("Sign out");
   await student.see("Welcome back");
   await second.getByText("Welcome back").waitFor({ timeout: 4000 });
   assert.deepEqual(errors, []);

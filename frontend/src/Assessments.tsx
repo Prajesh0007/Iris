@@ -1,9 +1,9 @@
 import { persistAttemptDraft, recoverAttemptDraft } from "./attemptDraft";
 import type { Answer, AttemptWork } from "./attemptDraft";
-import { AnimatedNumber } from "./vendor/skiper/AnimatedNumber";
-import { useEffect, useLayoutEffect, useState, useRef } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
+  BarChart3,
+  Lock,
   ArrowLeft,
   ArrowRight,
   Clock3,
@@ -16,8 +16,11 @@ import {
   Check,
   Flag,
 } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, percent, useData, when } from "./api";
+import Analytics from "./Analytics";
+import { Trend } from "./charts";
 import { Composer, questionTypes } from "./Composer";
+import { Aperture, Empty, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
 type Kind = "interview" | "exam";
 type Entry = {
   id: string;
@@ -32,6 +35,10 @@ type Entry = {
   finished: number;
   deadline: number;
   publicationState: "draft" | "published";
+  closesAt: number | null;
+  needsCode: number;
+  trackFocus: number;
+  resultsHeld: number;
 };
 type Question = {
   id: string;
@@ -53,36 +60,22 @@ type Attempt = {
   reviewFlags?: string[];
   revision?: number;
   remaining: number;
+  trackFocus?: boolean;
 };
-function AssessmentDialog({ title, busy, close, children }: {
-  title: string;
-  busy: boolean;
-  close: () => void;
-  children: ReactNode;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    const trigger = document.activeElement;
-    element?.showModal();
-    return () => {
-      element?.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={dialog}
-      className="assessment-dialog"
-      aria-label={title}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) close();
-      }}
-    >
-      <section className="panel stack">{children}</section>
-    </dialog>
-  );
+function stateOf(e: Entry, now: number) {
+  if (e.publicationState === "draft") return "Draft";
+  if (e.finished) return "Submitted";
+  if (e.deadline) return "In progress";
+  if (e.closesAt && e.closesAt <= now) return "Closed";
+  if (Date.parse(e.startTime) > now) return "Scheduled";
+  return "Open";
+}
+function timing(e: Entry, now: number) {
+  const state = stateOf(e, now);
+  if (state === "Scheduled") return "Opens " + when(e.startTime);
+  if (state === "Open" && e.closesAt) return "Closes in " + until(e.closesAt, now);
+  if (state === "Closed") return "Closed " + when(new Date(e.closesAt!).toISOString());
+  return "";
 }
 
 export function Catalog({
@@ -105,6 +98,9 @@ export function Catalog({
     [busy, wait] = useState(false);
   const [editing, setEditing] = useState<{ id: string; data: any }>();
   const [filter, setFilter] = useState("all");
+  const [report, showReport] = useState("");
+  const [code, setCode] = useState("");
+  const now = useNow();
   const list = data?.filter(
     (e) =>
       e.kind === kind &&
@@ -115,6 +111,7 @@ export function Catalog({
       (e.title + " " + e.subject).toLowerCase().includes(query.toLowerCase()),
   );
   const Icon = kind === "exam" ? FileText : MessagesSquare;
+  if (report) return <Analytics id={report} back={() => showReport("")} />;
   if (entry && attempt)
     return <Session entry={entry} attempt={attempt} results={results} />;
   if (compose || editing)
@@ -176,51 +173,36 @@ export function Catalog({
       {error ? (
         <div role="alert">{error}</div>
       ) : !list ? (
-        <p>Loading…</p>
+        <Loading />
       ) : list.length === 0 ? (
-        <div className="empty">
-          <Icon />
-          <h2>{query || filter !== "all" ? "No matches" : "No " + kind + "s yet"}</h2>
-          <p>
-            {query || filter !== "all" ? "Try another search or status filter."
-              : teacher
-                ? "Create your first " + kind + " to share it with students."
-                : "Published " + kind + "s will appear here."}
-          </p>
-        </div>
+        <Empty Icon={Icon} title={query || filter !== "all" ? "No matches" : "No " + kind + "s yet"}>
+          {query || filter !== "all" ? "Try another search or status filter."
+            : teacher
+              ? "Create your first " + kind + " to share it with students."
+              : "Published " + kind + "s will appear here."}
+        </Empty>
       ) : (
         <div className="cards">
           {list.map((e) => (
-            <article key={e.id}>
+            <Tilt key={e.id} className={"exam-card state-" + stateOf(e, now).toLowerCase().replace(" ", "-")}>
               <div className="row">
-                <span className="pill">{e.subject}</span>
-                <small>
-                  {e.publicationState === "draft"
-                    ? "Draft"
-                    : e.finished
-                      ? "Submitted"
-                      : e.deadline
-                        ? "In progress"
-                        : Date.parse(e.startTime) > Date.now()
-                          ? "Scheduled"
-                          : "Open"}
-                </small>
+                <span className="subject">{e.subject}</span>
+                <span className="pill">{stateOf(e, now)}</span>
               </div>
               <h2>{e.title}</h2>
-              <p>{e.description}</p>
-              <div className="meta">
-                <Clock3 />
-                {e.durationMinutes} min · {e.count} questions
-              </div>
-              <small>
-                {e.author}
-                {e.startTime ? " · Opens " + when(e.startTime) : ""}
-              </small>
+              {e.description && <p className="clamp">{e.description}</p>}
+              <dl className="facts">
+                <div><dt>Time</dt><dd>{e.durationMinutes} min</dd></div>
+                <div><dt>Questions</dt><dd>{e.count}</dd></div>
+                <div><dt>Set by</dt><dd>{e.author}</dd></div>
+              </dl>
+              {timing(e, now) && <small className="timing"><Clock3 aria-hidden="true" />{timing(e, now)}</small>}
               <button
                 onClick={() => {
                   if (e.finished) return results();
                   select(e);
                   fail("");
+                  setCode("");
                 }}
               >
                 {teacher
@@ -230,22 +212,25 @@ export function Catalog({
                     : e.deadline
                       ? "Resume"
                       : "View details"}
-                <ArrowRight />
               </button>
-            </article>
+            </Tilt>
           ))}
         </div>
       )}
       {entry && (
-        <AssessmentDialog title={entry.title} busy={busy} close={() => select(undefined)}>
+        <Modal title={entry.title} busy={busy} close={() => select(undefined)}>
             <h2>{entry.title}</h2>
             <p>{entry.description}</p>
             <strong>
-              {entry.durationMinutes} minutes · {entry.count} questions
+              {entry.durationMinutes} minutes, {entry.count} {entry.count === 1 ? "question" : "questions"}
             </strong>
             {teacher ? (
               <Preview
                 id={entry.id}
+                analyse={() => {
+                  showReport(entry.id);
+                  select(undefined);
+                }}
                 edit={(data) => {
                   setEditing({ id: entry.id, data });
                   select(undefined);
@@ -253,11 +238,19 @@ export function Catalog({
                 }}
               />
             ) : (
-              <p>
-                One attempt. The timer keeps running if you leave. At the
-                deadline, Iris submits your last saved answers. Written and
-                coding answers are reviewed by your teacher.
-              </p>
+              <>
+                <ul className="rules">
+                  <li>You have one attempt.</li>
+                  <li>The timer keeps running if you leave. When it ends, Iris submits your last saved answers.</li>
+                  <li>Your teacher marks written and coding answers.</li>
+                  {entry.closesAt && <li>It closes {when(new Date(entry.closesAt).toISOString())}, even if you still have time left.</li>}
+                  {Boolean(entry.trackFocus) && <li>Your teacher can see how often you leave this page and for how long.</li>}
+                  {Boolean(entry.resultsHeld) && <li>Your score appears when your teacher releases the results.</li>}
+                </ul>
+                {Boolean(entry.needsCode) && !entry.deadline && (
+                  <label>Access code<input name="accessCode" autoComplete="off" spellCheck={false} maxLength={40} value={code} onChange={(event) => setCode(event.target.value)} /><small>Your teacher gives you this when it’s time to start.</small></label>
+                )}
+              </>
             )}
             {failure && <div role="alert">{failure}</div>}
             <div className="row">
@@ -309,11 +302,12 @@ export function Catalog({
               ) : (
                 <button
                   className="primary"
-                  disabled={busy}
+                  disabled={busy || (Boolean(entry.needsCode) && !entry.deadline && !code.trim()) || ["Scheduled", "Closed"].includes(stateOf(entry, now))}
                   onClick={async () => {
                     wait(true);
+                    fail("");
                     try {
-                      const a = await api("exams/" + entry.id + "/start", {});
+                      const a = await api("exams/" + entry.id + "/start", code ? { accessCode: code } : {});
                       start(a);
                       lock(true);
                     } catch (e) {
@@ -327,17 +321,27 @@ export function Catalog({
                 </button>
               )}
             </div>
-          </AssessmentDialog>
+          </Modal>
       )}
     </>
   );
 }
-function Preview({ id, edit }: { id: string; edit: (data: any) => void }) {
-  const { data, error } = useData<any>("exams/" + id);
+function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void; analyse: () => void }) {
+  const { data, error, reload } = useData<any>("exams/" + id);
+  const [failure, fail] = useState("");
   const progress = useData("exams/" + id + "/progress");
   return (
     <>
-      {error && <div role="alert">{error}</div>}
+      {(error || failure) && <div role="alert">{error || failure}</div>}
+      <div className="row">
+        <button onClick={analyse}><BarChart3 />Scores and questions</button>
+        {data?.holdResults && (data.released ? <small>Results released to students.</small> : (
+          <button className="primary" onClick={async () => {
+            if (!confirm("Release scores and feedback to every student who has submitted?")) return;
+            try { fail(""); await api("exams/" + id + "/release", {}); reload(); } catch (problem) { fail(problem.message); }
+          }}>Release results</button>
+        ))}
+      </div>
       <div className="row">
         <strong>Participation</strong>
         <button onClick={progress.reload}>
@@ -349,13 +353,13 @@ function Preview({ id, edit }: { id: string; edit: (data: any) => void }) {
       {progress.data?.length === 0 && <small>No attempts yet.</small>}
       {progress.data?.map((r) => (
         <div key={r.email}>
-          <strong>
-            {r.name} · {r.email}
-          </strong>
+          <strong>{r.name}</strong>
           <small>
+            {r.email}.{" "}
             {r.finished
-              ? "Submitted"
-              : r.saved + " responses saved · Ends " + when(r.deadline)}
+              ? "Submitted."
+              : r.saved + " responses saved, ends " + when(r.deadline) + "."}
+            {r.departures > 0 && ` Left the page ${r.departures} ${r.departures === 1 ? "time" : "times"}, ${r.awaySeconds} seconds in total.`}
           </small>
         </div>
       ))}
@@ -374,13 +378,13 @@ function Preview({ id, edit }: { id: string; edit: (data: any) => void }) {
             {i + 1}. {q.questionText}
           </b>
           <p>
-            {questionTypes[q.type]} · {q.points} pts{" "}
+            {questionTypes[q.type]}, {q.points} points.{" "}
             {q.options &&
-              "· Key: " +
+              "Answer: " +
                 (q.correctOptionIndexes ?? [q.correctOptionIndex])
                   .map((index) => q.options[index])
                   .join(", ")}
-            {q.exactAnswer && "· Key: " + q.exactAnswer}
+            {q.exactAnswer && "Answer: " + q.exactAnswer}
           </p>
         </div>
       ))}
@@ -496,6 +500,21 @@ function Session({
     if (seconds === 0) send(true);
   }, [seconds]);
   useEffect(() => {
+    if (!attempt.trackFocus) return;
+    let left = 0;
+    // Page visibility only. Iris never sees what was opened instead.
+    const onVisibility = () => {
+      if (document.hidden) left = Date.now();
+      else if (left && !finished.current) {
+        const away = Math.round((Date.now() - left) / 1000);
+        left = 0;
+        if (away >= 2) api("attempts/" + attempt.id + "/departure", { seconds: Math.min(away, 21600) }).catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [attempt.id, attempt.trackFocus]);
+  useEffect(() => {
     if (work === saved.current) {
       persistAttemptDraft(attempt.id, work, work);
       return;
@@ -532,13 +551,17 @@ function Session({
     ? (answers[q.id] as number[])
     : [];
   return (
-    <div className="stack">
-      <div className="row">
-        <h2>{entry.title}</h2>
-        <strong className={seconds < 60 ? "danger" : "pill"}>
-          <Clock3 /> {Math.floor(seconds / 60)}:
-          {String(seconds % 60).padStart(2, "0")}
-        </strong>
+    <div className="stack session">
+      <div className="session-bar">
+        <div>
+          <h2>{entry.title}</h2>
+          {attempt.trackFocus && <small>Leaving this page is recorded for your teacher.</small>}
+        </div>
+        <div className={"timer" + (seconds < 60 ? " last-minute" : "")} role="timer" aria-label={`${Math.floor(seconds / 60)} minutes ${seconds % 60} seconds left`}>
+          <Aperture size={62} blades={9} open={0.08 + 0.88 * Math.min(1, seconds / (entry.durationMinutes * 60))} />
+          <strong aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</strong>
+          <span className="sr-only" aria-live="assertive">{seconds <= 300 && seconds > 290 ? "Five minutes left." : seconds <= 60 && seconds > 50 ? "One minute left." : ""}</span>
+        </div>
       </div>
       <progress aria-label="Questions answered" max={questions.length} value={count} />
       <div className="row">
@@ -564,7 +587,7 @@ function Session({
       <div className="exam">
         <div className="panel stack question-screen" key={q.id}>
           <small>
-            Question {index + 1} · {q.points} pts
+            Question {index + 1} of {questions.length}, {q.points} {q.points === 1 ? "point" : "points"}
           </small>
           <h2>{q.questionText}</h2>
           <fieldset disabled={busy || seconds === 0} className="stack">
@@ -607,7 +630,7 @@ function Session({
             ) : (
               <label>
                 {q.type === "coding"
-                  ? "Code · teacher reviewed"
+                  ? "Your code"
                   : "Your response"}
                 <textarea
                   className={q.type}
@@ -710,11 +733,10 @@ export function Results({ teacher }: { teacher: boolean }) {
     ) || [];
   const graded = matches.filter((r) => r.status === "Graded" && r.maximum > 0);
   const average = graded.length
-    ? Math.round(
-        (graded.reduce((sum, r) => sum + r.score / r.maximum, 0) * 100) /
-          graded.length,
-      ) + "%"
-    : "—";
+    ? Math.round((graded.reduce((sum, r) => sum + r.score / r.maximum, 0) * 100) / graded.length)
+    : null;
+  // The API lists newest first. A trend reads oldest to newest.
+  const history = [...graded].reverse().slice(-12);
   if (item)
     return (
       <Review
@@ -743,45 +765,32 @@ export function Results({ teacher }: { teacher: boolean }) {
         </button>
       </div>
       {error && <div role="alert">{error}</div>}
-      {!data && !error && <p>Loading…</p>}
-      {data?.length === 0 && (
-        <div className="empty">
-          <Check />
-          <h2>No submissions yet</h2>
-          <p>Completed exams and interviews will appear here.</p>
+      {!data && !error && <Loading />}
+      {data?.length === 0 && <Empty Icon={Check} title="No submissions yet">Completed exams and interviews will appear here.</Empty>}
+      {data?.length > 0 && (
+        <div className="stats">
+          <Stat label="Submissions" value={matches.length} />
+          <Stat label={teacher ? "To review" : "Being marked"} value={matches.filter((r) => r.status === "Pending review").length} />
+          <Stat label="Average" value={average} suffix="%" />
         </div>
       )}
-      {data?.length > 0 && (
-        <div className="metrics">
-          <div>
-            Submissions
-            <b>
-              <AnimatedNumber value={matches.length} />
-            </b>
-          </div>
-          <div>
-            To review
-            <b>{matches.filter((r) => r.status === "Pending review").length}</b>
-          </div>
-          <div>
-            Average<b>{average}</b>
-          </div>
-        </div>
+      {!teacher && history.length > 1 && (
+        <section className="panel"><Trend title="Your scores over time" note={`Last ${history.length} marked assessments.`} data={history.map((r) => ({ name: r.title, when: when(r.submittedAt), value: percent(r.score, r.maximum) }))} /></section>
       )}
       {data?.length > 0 && !matches.length && <p>No matching results.</p>}
       {matches.map((r) => (
-        <button className="record" key={r.id} onClick={() => select(r)}>
+        <button className="record" key={r.id} disabled={r.held && !teacher} onClick={() => select(r)}>
           <div>
             <strong>{r.title}</strong>
             <small>
-              {teacher ? r.email + " · " : ""}
-              {when(r.submittedAt)}
+              {teacher ? r.name + ", " + r.email + ". " : ""}
+              Submitted {when(r.submittedAt)}
             </small>
           </div>
           <span className="pill">
             {r.status === "Graded" ? r.score + " / " + r.maximum : r.status}
           </span>
-          <ArrowRight />
+          {r.held ? <Lock aria-label={teacher ? "Not released to students" : "Not released yet"} /> : <ArrowRight aria-hidden="true" />}
         </button>
       ))}
     </>
@@ -820,15 +829,16 @@ function Review({ item, teacher, back }: any) {
         </button>
       </div>
       <h2>{item.title}</h2>
+      {teacher && item.held && <p className="notice-line"><Lock aria-hidden="true" />Students can’t see these results until you release them from the {item.kind}.</p>}
       <p>
-        {item.name} · {item.email} · {item.status}
+        {item.name}, {item.email}. {item.status}.
       </p>
       {item.status === "Graded" && item.maximum > 0 && (
         <strong className="pill">
-          {item.score} / {item.maximum} ·{" "}
+          {item.score} / {item.maximum},{" "}
           {item.score * 100 >= item.passPercent * item.maximum
-            ? "Passed"
-            : "Below pass threshold"}
+            ? "passed"
+            : "below the pass mark"}
         </strong>
       )}
       {data?.map((q, i) => (

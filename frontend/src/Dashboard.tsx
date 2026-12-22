@@ -1,239 +1,111 @@
 import { lazy, Suspense } from "react";
-import {
-  ArrowRight,
-  CalendarDays,
-  ClipboardList,
-  Clock3,
-  FileText,
-  ListChecks,
-} from "lucide-react";
-import { useData, when } from "./api";
+import { ArrowRight, CalendarDays, ClipboardList, FileText, GraduationCap, ListChecks } from "lucide-react";
+import { percent, useData, when } from "./api";
 import type { User } from "./api";
+import type { Page } from "./pages";
+import { Loading, Stat, until, useNow } from "./ui";
 
 const IrisScene = lazy(() => import("./IrisScene"));
-type ExamSummary = {
-  id: string;
-  title: string;
-  kind: string;
-  subject: string;
-  durationMinutes: number;
-  startTime?: string;
-  finished?: boolean;
-  deadline?: number;
-  publicationState: string;
-};
-type ResultSummary = {
-  id: string;
-  title: string;
-  status: string;
-  score: number;
-  maximum: number;
-};
-type AgendaItem = {
-  id: string;
-  title: string;
-  deadline?: string;
-  date?: string;
-};
-type Destination =
-  "Exams" | "Interviews" | "Results" | "Assignments" | "Calendar";
+type Exam = { id: string; title: string; kind: string; subject: string; durationMinutes: number; startTime?: string; finished?: number; deadline?: number; closesAt?: number | null; publicationState: string };
+type Result = { id: string; title: string; status: string; score: number | null; maximum: number };
+type Agenda = { id: string; title: string; deadline?: string; date?: string };
 
-export default function Dashboard({
-  user,
-  go,
-}: {
-  user: User;
-  go: (page: Destination) => void;
-}) {
-  const exams = useData<ExamSummary[]>("exams");
-  const results = useData<ResultSummary[]>("submissions");
-  const tasks = useData<AgendaItem[]>("tasks");
-  const events = useData<AgendaItem[]>("academic-events");
-  const examsList = exams.data ?? [];
-  const resultList = results.data ?? [];
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
+export default function Dashboard({ user, go }: { user: User; go: (page: Page) => void }) {
+  const now = useNow();
   const teacher = user.role === "teacher";
-  const upcoming = examsList
-    .filter((e) => !e.finished && e.publicationState === "published")
-    .sort(
-      (a, b) =>
-        (a.deadline ? 0 : 1) - (b.deadline ? 0 : 1) ||
-        (Date.parse(a.startTime ?? "") || 0) -
-          (Date.parse(b.startTime ?? "") || 0),
-    );
-  const datedAgenda = [
-    ...(tasks.data ?? []).map((item) => ({
-      ...item,
-      category: "Assignments" as const,
-    })),
-    ...(events.data ?? []).map((item) => ({
-      ...item,
-      category: "Calendar" as const,
-    })),
-  ]
-    .map((item) => ({ ...item, at: item.deadline ?? item.date }))
-    .filter((item) => item.at && Date.parse(item.at) > Date.now())
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const scores = resultList.filter(
-    (r) => r.status === "Graded" && r.maximum > 0,
-  );
-  const average = scores.length
-    ? Math.round(
-        (scores.reduce((sum, r) => sum + r.score / r.maximum, 0) * 100) /
-          scores.length,
-      ) + "%"
-    : "—";
+  const exams = useData<Exam[]>("exams");
+  const results = useData<Result[]>("submissions");
+  const tasks = useData<Agenda[]>("tasks");
+  const events = useData<Agenda[]>("academic-events");
+  const attendance = useData<{ present: number; late: number; excused: number; total: number }[]>(teacher ? "" : "attendance/summary");
+  const list = exams.data ?? [];
+  const finished = results.data ?? [];
+  const live = list
+    .filter((e) => !e.finished && e.publicationState === "published" && !(e.closesAt && e.closesAt <= now))
+    .sort((a, b) => (a.deadline ? 0 : 1) - (b.deadline ? 0 : 1) || (Date.parse(a.startTime ?? "") || 0) - (Date.parse(b.startTime ?? "") || 0));
+  const open = live.filter((e) => !e.startTime || Date.parse(e.startTime) <= now);
+  const agenda = [
+    ...(tasks.data ?? []).map((item) => ({ ...item, page: "Assignments" as const })),
+    ...(events.data ?? []).map((item) => ({ ...item, page: "Calendar" as const })),
+  ].map((item) => ({ ...item, at: Date.parse(item.deadline ?? item.date ?? "") })).filter((item) => item.at > now).sort((a, b) => a.at - b.at);
+  const graded = finished.filter((r) => r.status === "Graded" && r.maximum > 0);
+  const scores = graded.map((r) => percent(r.score!, r.maximum));
+  const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null;
+  const pending = finished.filter((r) => r.status === "Pending review").length;
+  const counted = attendance.data?.reduce((sum, row) => sum + row.total - row.excused, 0) ?? 0;
+  const attended = attendance.data?.reduce((sum, row) => sum + row.present + row.late, 0) ?? 0;
+  const running = live.find((e) => e.deadline);
+
+  let headline = teacher ? "No exam answers need marking." : "Nothing is due right now.";
+  let action: { text: string; page: Page } = teacher ? { text: "Manage exams", page: "Exams" } : { text: "Browse exams", page: "Exams" };
+  if (running) {
+    headline = `${running.title} is still running.`;
+    action = { text: "Go back to it", page: running.kind === "exam" ? "Exams" : "Interviews" };
+  } else if (teacher && pending) {
+    headline = pending === 1 ? "1 response needs your marks." : pending + " responses need your marks.";
+    action = { text: "Mark responses", page: "Results" };
+  } else if (!teacher && open.length) {
+    headline = open.length === 1 ? `${open[0].title} is open.` : open.length + " assessments are open.";
+    action = { text: "Browse exams", page: open.every((e) => e.kind === "interview") ? "Interviews" : "Exams" };
+  } else if (!teacher && agenda.length) {
+    headline = `${agenda[0].title} is in ${until(agenda[0].at, now)}.`;
+    action = { text: agenda[0].page === "Calendar" ? "Open the calendar" : "See assignments", page: agenda[0].page };
+  }
+  const recent = scores.slice(0, 5).reverse();
   return (
-    <div className="dash-stack">
-      <section className="dash-hero" aria-label="Your Iris workspace">
+    <div className="dashboard">
+      <section className="welcome" aria-label="What needs you now">
         <div>
-          <h2>Welcome, {user.name.split(/\s+/)[0]}</h2>
-          <p>
-            {teacher
-              ? "Manage assessments and see what needs grading."
-              : "Pick up an assessment or review your recent results."}
-          </p>
-          <button className="primary" onClick={() => go("Exams")}>
-            {teacher ? "Manage exams" : "Browse exams"}
-            <ArrowRight />
-          </button>
+          <p>{greeting()}, {user.name.split(/\s+/)[0]}</p>
+          <h2>{headline}</h2>
+          <button className="primary" onClick={() => go(action.page)}>{action.text}<ArrowRight aria-hidden="true" /></button>
         </div>
-        <div className="dash-art">
-          <Suspense fallback={null}>
-            <IrisScene section="Overview" />
-          </Suspense>
-        </div>
+        <figure className="welcome-object">
+          <Suspense fallback={null}><IrisScene key={recent.join()} section="Overview" values={recent} /></Suspense>
+          {recent.length > 1 && <figcaption>{teacher ? "The last" : "Your last"} {recent.length} marked scores: {recent.map((score) => score + "%").join(", ")}</figcaption>}
+        </figure>
       </section>
-      <section className="dash-stats" aria-label="Assessment summary">
-        {[
-          {
-            Icon: FileText,
-            label: teacher ? "Draft assessments" : "Open assessments",
-            value: exams.data
-              ? teacher
-                ? examsList.filter((e) => e.publicationState === "draft").length
-                : upcoming.filter(
-                    (e) =>
-                      !e.startTime || Date.parse(e.startTime) <= Date.now(),
-                  ).length
-              : "—",
-          },
-          {
-            Icon: ListChecks,
-            label: teacher ? "Awaiting review" : "Submitted attempts",
-            value: results.data
-              ? teacher
-                ? resultList.filter((r) => r.status === "Pending review").length
-                : resultList.length
-              : "—",
-          },
-          { Icon: Clock3, label: "Average graded score", value: average },
-        ].map(({ Icon, label, value }) => (
-          <div className="dash-card dash-stat" key={label} data-scroll-card>
-            <Icon aria-hidden="true" />
-            <div>
-              <span>{label}</span>
-              <strong>{value}</strong>
-            </div>
-          </div>
-        ))}
+      <section className="stats" aria-label="Summary">
+        <Stat Icon={FileText} label={teacher ? "Draft assessments" : "Open assessments"} value={exams.data ? (teacher ? list.filter((e) => e.publicationState === "draft").length : open.length) : null} />
+        <Stat Icon={ListChecks} label={teacher ? "Waiting for marks" : "Submitted"} value={results.data ? (teacher ? pending : finished.length) : null} />
+        <Stat Icon={ListChecks} label="Average score" value={average} suffix="%" />
+        {!teacher && <Stat Icon={GraduationCap} label="Attendance rate" value={counted ? Math.round((attended * 100) / counted) : null} suffix="%" />}
       </section>
       <div className="dash-columns">
-        <section className="dash-card stack" data-scroll-card>
-          <div className="row">
-            <h2>Active & upcoming</h2>
-            <button onClick={() => go("Exams")}>
-              All exams
-              <ArrowRight />
-            </button>
-          </div>
-          {exams.error ? (
-            <p role="alert">{exams.error}</p>
-          ) : !exams.data ? (
-            <p>Loading assessments…</p>
-          ) : upcoming.length === 0 ? (
-            <p>No upcoming assessments.</p>
-          ) : (
-            upcoming.slice(0, 4).map((e) => (
-              <button
-                className="dash-list-row"
-                key={e.id}
-                onClick={() =>
-                  go(e.kind === "interview" ? "Interviews" : "Exams")
-                }
-              >
+        <section className="panel stack">
+          <div className="row"><h2>Active and upcoming</h2><button className="link" onClick={() => go("Exams")}>All exams</button></div>
+          {exams.error ? <p role="alert">{exams.error}</p> : !exams.data ? <Loading /> : !live.length ? <p>No upcoming assessments.</p> : (
+            <ul className="plain-list">{live.slice(0, 4).map((e) => (
+              <li key={e.id}><button onClick={() => go(e.kind === "interview" ? "Interviews" : "Exams")}>
                 <FileText aria-hidden="true" />
-                <div>
-                  <strong>{e.title}</strong>
-                  <small>
-                    {e.subject} · {e.durationMinutes} min
-                  </small>
-                </div>
-                <span className="pill">
-                  {e.deadline
-                    ? "In progress"
-                    : e.startTime && Date.parse(e.startTime) > Date.now()
-                      ? "Scheduled"
-                      : "Open"}
-                </span>
-              </button>
-            ))
+                <span><strong>{e.title}</strong><small>{e.subject}, {e.durationMinutes} min</small></span>
+                <span className="pill">{e.deadline ? "In progress" : e.startTime && Date.parse(e.startTime) > now ? "Scheduled" : "Open"}</span>
+              </button></li>
+            ))}</ul>
           )}
         </section>
-        <section className="dash-card stack" data-scroll-card>
-          <div className="row">
-            <h2>Agenda</h2>
-            <button onClick={() => go("Calendar")} aria-label="Open calendar">
-              <CalendarDays />
-            </button>
-          </div>
-          {tasks.error || events.error ? (
-            <p role="alert">{tasks.error || events.error}</p>
-          ) : !tasks.data || !events.data ? (
-            <p>Loading agenda…</p>
-          ) : datedAgenda.length === 0 ? (
-            <p>No upcoming deadlines or events.</p>
-          ) : (
-            datedAgenda.slice(0, 4).map((e) => (
-              <button
-                className="dash-list-row"
-                key={e.category + e.id}
-                onClick={() => go(e.category)}
-              >
-                <ClipboardList aria-hidden="true" />
-                <div>
-                  <strong>{e.title}</strong>
-                  <small>{when(e.at)}</small>
-                </div>
-              </button>
-            ))
+        <section className="panel stack">
+          <div className="row"><h2>Coming up</h2><button className="link" onClick={() => go("Calendar")}>Open calendar</button></div>
+          {tasks.error || events.error ? <p role="alert">{tasks.error || events.error}</p> : !tasks.data || !events.data ? <Loading /> : !agenda.length ? <p>No upcoming deadlines or events.</p> : (
+            <ul className="plain-list">{agenda.slice(0, 4).map((e) => (
+              <li key={e.page + e.id}><button onClick={() => go(e.page)}>
+                {e.page === "Calendar" ? <CalendarDays aria-hidden="true" /> : <ClipboardList aria-hidden="true" />}
+                <span><strong>{e.title}</strong><small>{when(new Date(e.at).toISOString())}, in {until(e.at, now)}</small></span>
+              </button></li>
+            ))}</ul>
           )}
         </section>
-        <section className="dash-card stack dash-results" data-scroll-card>
-          <div className="row">
-            <h2>Recent results</h2>
-            <button onClick={() => go("Results")}>
-              All results
-              <ArrowRight />
-            </button>
-          </div>
-          {results.error ? (
-            <p role="alert">{results.error}</p>
-          ) : !results.data ? (
-            <p>Loading results…</p>
-          ) : resultList.length === 0 ? (
-            <p>No submitted assessments yet.</p>
-          ) : (
-            resultList.slice(0, 4).map((r) => (
-              <div className="dash-list-row" key={r.id}>
-                <ListChecks aria-hidden="true" />
-                <strong>{r.title}</strong>
-                <span className="pill">
-                  {r.status === "Graded"
-                    ? r.score + " / " + r.maximum
-                    : r.status}
-                </span>
-              </div>
-            ))
+        <section className="panel stack wide">
+          <div className="row"><h2>Recent results</h2><button className="link" onClick={() => go("Results")}>All results</button></div>
+          {results.error ? <p role="alert">{results.error}</p> : !results.data ? <Loading /> : !finished.length ? <p>No submitted assessments yet.</p> : (
+            <ul className="plain-list">{finished.slice(0, 4).map((r) => (
+              <li key={r.id}><ListChecks aria-hidden="true" /><span><strong>{r.title}</strong></span><span className="pill">{r.status === "Graded" ? r.score + " / " + r.maximum : r.status}</span></li>
+            ))}</ul>
           )}
         </section>
       </div>

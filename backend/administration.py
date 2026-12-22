@@ -9,7 +9,7 @@ import features
 from auth import Account, Email, address, auth_limit, digest, hash_password
 from db import DB, Database, Model, Title, check, engine, env, uid
 from normalization import columns
-from notifications import send, send_grouped
+from notifications import send, send_grouped, student_ids
 
 VERSION = "2026-12-administration-v1"
 router = APIRouter()
@@ -272,10 +272,12 @@ class Broadcast(Model):
 @router.post("/admin/broadcast", status_code=201)
 def broadcast(data: Broadcast, user: Admin, db: DB):
     features.require(db)
-    roles = {"everyone": "role IN ('student','teacher')", "students": "role='student'", "teachers": "role='teacher'"}
-    users = [row["id"] for row in db.all(
-        "SELECT id FROM users WHERE NOT suspended AND approved AND " + roles[data.audience]
-    )]
+    # student_ids applies the sign-in rule, which depends on whether approval is required.
+    users = student_ids(db) if data.audience != "teachers" else []
+    if data.audience != "students":
+        users += [row["id"] for row in db.all(
+            "SELECT id FROM users WHERE role='teacher' AND approved AND NOT suspended"
+        )]
     send(db, users, "announcement", data.title, data.message)
     audit(db, user, data.audience, "broadcast_sent")
     return {"recipients": len(users)}

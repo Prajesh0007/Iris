@@ -92,6 +92,19 @@ test("Release works before the database upgrade, and an administrator can apply 
     await student("auth/me", undefined, 401);
     await student("auth/login", { email: target.email, password, role: "student" }, 401);
     await student("auth/login", { email: target.email, password: next, role: "student" });
+    // A link stops working once the person picks a password themselves.
+    const own = randomUUID();
+    const { token: outdated } = await admin(`admin/accounts/${target.id}/reset`, {}, 201);
+    await student("auth/password", { current: next, password: own }, 204);
+    await visitor("auth/reset", { token: outdated, email: target.email, password: randomUUID() }, 400);
+    // It never opens a suspended account or one that became an administrator.
+    const { token: blocked } = await admin(`admin/accounts/${target.id}/reset`, {}, 201);
+    for (const change of ["suspended=1", "suspended=0,role='admin'"]) {
+      await db.query("UPDATE users SET " + change + " WHERE id=?", [target.id]);
+      await visitor("auth/reset", { token: blocked, email: target.email, password: randomUUID() }, 400);
+    }
+    await db.query("UPDATE users SET role='student' WHERE id=?", [target.id]);
+    await student("auth/login", { email: target.email, password: own, role: "student" });
     const { accounts: everyone } = await admin("admin/accounts");
     await admin(`admin/accounts/${everyone.find((a) => a.role === "admin").id}/reset`, {}, 403);
   });

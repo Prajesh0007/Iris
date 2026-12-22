@@ -15,7 +15,7 @@ LIMIT = 300
 class Entry(Model):
     title: Title
     body: str = Field(default="", max_length=20000)
-    color: Literal["sage", "sand", "clay", "sky", "plum"] = "sage"
+    color: Literal["plain", "mist", "stone", "iris", "graphite"] = "plain"
     pinned: bool = False
 
 

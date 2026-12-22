@@ -504,11 +504,15 @@ def work(user: User, db: DB):
     graded = features.ready(db)
     fields = "r.score,r.maximum,r.feedback,r.reviewer" if graded else "NULL score,NULL maximum,NULL feedback,NULL reviewer"
     join = "LEFT JOIN work_reviews r ON r.submission_id=s.id" if graded else ""
-    return scoped(
+    rows = scoped(
         db,
         user,
         f"SELECT s.id,task_id taskId,student_name name,student_email email,filename,submitted_at submitted,{fields} FROM task_submissions s {join} ORDER BY submitted_at DESC",
     )
+    # Sessions run in UTC. Without the marker, browsers read the time as local.
+    for row in rows:
+        row["submitted"] = row["submitted"].isoformat() + "Z" if row["submitted"] else None
+    return rows
 
 
 class WorkReview(Model):

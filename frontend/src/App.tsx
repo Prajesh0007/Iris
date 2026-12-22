@@ -1,77 +1,46 @@
-import { lazy, Suspense, useState, useEffect } from "react";
-import {
-  Aperture,
-  ArrowRight,
-  FileText,
-  BookOpen,
-  CalendarDays,
-  ClipboardList,
-  GraduationCap,
-  LayoutGrid,
-  LogOut,
-  MessagesSquare,
-  PanelTop,
-  Users,
-  Eye,
-  EyeOff,
-  CheckCheck,
-  ShieldCheck,
-} from "lucide-react";
-import { api, ApiError, User } from "./api";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { ArrowRight, BookOpen, GraduationCap, LogOut, Menu, Search, X } from "lucide-react";
+import { api, ApiError, useData, type User } from "./api";
 import GoogleLogin from "./GoogleLogin";
 import { LandingHero, WorkspaceGuide } from "./Landing";
-import "./experience.css";
-import Dashboard from "./Dashboard";
-import WorkspaceMotion from "./WorkspaceMotion";
-import { Catalog, Results } from "./Assessments";
+import Account, { PasswordReset, resetToken } from "./Account";
 import Administration, { invitationToken, TeacherInvitation } from "./Administration";
+import { Catalog, Results } from "./Assessments";
+import Dashboard from "./Dashboard";
 import InitialAdminSetup from "./InitialAdminSetup";
+import NotificationCentre, { NotificationBell, useInbox } from "./Notifications";
+import { address, groups, pageFromAddress, pages, primary, type Page } from "./pages";
+import { Aperture, Loading, Modal, PasswordField } from "./ui";
+import "./experience.css";
 const Campus = lazy(() => import("./Campus"));
+const Notebook = lazy(() => import("./Notebook"));
 const IrisScene = lazy(() => import("./IrisScene"));
-const pages = {
-  Overview: LayoutGrid,
-  Exams: FileText,
-  Interviews: MessagesSquare,
-  Results: CheckCheck,
-  Assignments: ClipboardList,
-  Library: BookOpen,
-  Calendar: CalendarDays,
-  Notices: PanelTop,
-  Classes: Users,
-  Attendance: GraduationCap,
-};
-type Page = keyof typeof pages;
-const pageContext: Record<Page, string> = {
-  Overview: "Your assessments, upcoming work and progress.",
-  Exams: "Timed assessments and question-based practice.",
-  Interviews: "Teacher-created interview prompts and feedback.",
-  Results: "Submitted assessments, scores and feedback.",
-  Assignments: "Coursework, submission files and deadlines.",
-  Library: "Learning materials shared with your class.",
-  Calendar: "Upcoming academic events and dates.",
-  Notices: "Announcements from your institution.",
-  Classes: "Class membership and student groups.",
-  Attendance: "Class attendance and session records.",
-};
+
 function Brand() {
-  return (
-    <div className="brand">
-      <Aperture size={32} strokeWidth={2.25} />
-      Iris
-    </div>
-  );
+  return <div className="brand"><Aperture size={34} />Iris</div>;
+}
+/** Moves focus without touching the address, which the page router owns. */
+function SkipLink({ to, children }: { to: string; children: ReactNode }) {
+  return <a className="skip-link" href={"#" + to} onClick={(event) => {
+    event.preventDefault();
+    const target = document.getElementById(to);
+    target?.focus();
+    target?.scrollIntoView();
+  }}>{children}</a>;
 }
 function Auth({ done }: { done: (u: User) => void }) {
   const [role, choose] = useState<"student" | "teacher">("student"),
     [create, signup] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [show, reveal] = useState(false),
     [invite, setInvite] = useState(invitationToken);
+  const [reset, setReset] = useState(resetToken);
+  if (reset) return <PasswordReset token={reset} finish={() => setReset(null)} />;
   if (invite) return <TeacherInvitation token={invite} finish={() => { setInvite(null); choose("teacher"); }} />;
   return (
     <main className="access">
-      <a className="skip-link" href="#sign-in">Skip to sign in</a>
+      <SkipLink to="sign-in">Skip to sign in</SkipLink>
       <LandingHero brand={<Brand />} />
       <section className="login" id="sign-in" tabIndex={-1}>
         <Brand />
@@ -141,32 +110,17 @@ function Auth({ done }: { done: (u: User) => void }) {
               type="email"
               autoComplete="username"
               spellCheck={false}
-              placeholder="you@school.edu"
               required
             />
           </label>
-          <label>
-            Password
-            <div className="password">
-              <input
-                type={show ? "text" : "password"}
-                name="password"
-                autoComplete={create ? "new-password" : "current-password"}
-                placeholder={
-                  create ? "At least 12 characters" : "Enter your password"
-                }
-                required
-                minLength={create ? 12 : 1}
-              />
-              <button
-                type="button"
-                aria-label={show ? "Hide password" : "Show password"}
-                onClick={() => reveal(!show)}
-              >
-                {show ? <EyeOff /> : <Eye />}
-              </button>
-            </div>
-          </label>
+          <PasswordField
+            key={String(create)}
+            name="password"
+            label="Password"
+            autoComplete={create ? "new-password" : "current-password"}
+            minLength={create ? 12 : 1}
+            placeholder={create ? "At least 12 characters" : undefined}
+          />
           {error && <div role="alert">{error}</div>}
           <button type="submit" className="primary" disabled={busy}>
             {busy ? "Please wait…" : create ? "Create account" : "Sign in"}
@@ -187,6 +141,12 @@ function Auth({ done }: { done: (u: User) => void }) {
             </button>
           ) : (
             <small>Teacher access is granted by your administrator.</small>
+          )}
+          {!create && (
+            <details className="forgot">
+              <summary>Forgot your password?</summary>
+              <p>Ask your Iris administrator for a password link. It lets you choose a new password and works once.</p>
+            </details>
           )}
         </form>
         {!create && (
@@ -210,36 +170,35 @@ function Auth({ done }: { done: (u: User) => void }) {
 function AdminAuth({ done }: { done: (u: User) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [show, reveal] = useState(false);
-  return <main className="admin-invitation-page">
-    <section className="admin-panel admin-login-panel">
-      <Aperture size={36} aria-hidden="true" />
-      <p className="admin-eyebrow"><ShieldCheck size={16} aria-hidden="true" /> Iris administration</p>
-      <h1>Administrator sign in</h1>
-      <p>Use an administrator account to manage teacher access. Student and teacher credentials cannot sign in here.</p>
-      <form className="stack" onSubmit={async (event) => {
-        event.preventDefault();
-        setBusy(true);
-        setError("");
-        try {
-          const data = Object.fromEntries(new FormData(event.currentTarget));
-          const result = await api<{ user: User }>("auth/login", { ...data, role: "admin" });
-          done(result.user);
-        } catch (problem) {
-          setError(problem instanceof Error ? problem.message : "Sign in failed.");
-        } finally {
-          setBusy(false);
-        }
-      }}>
-        <label>Email address<input name="email" type="email" autoComplete="username" spellCheck={false} required /></label>
-        <label>Password<span className="password"><input name="password" type={show ? "text" : "password"} autoComplete="current-password" required /><button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => reveal(!show)}>{show ? <EyeOff /> : <Eye />}</button></span></label>
-        {error && <p role="alert" className="admin-message">{error}</p>}
-        <button type="submit" className="admin-primary" disabled={busy}>{busy ? "Signing in…" : "Sign in as administrator"}</button>
-      </form>
-      <a href="/admin/setup">Set up the first administrator</a>
-      <a href="/">Go to student and teacher sign in</a>
-    </section>
-  </main>;
+  return (
+    <main className="solo-page">
+      <section className="panel stack">
+        <Aperture size={44} />
+        <h1>Administrator sign in</h1>
+        <p>Student and teacher accounts can’t sign in here.</p>
+        <form className="stack" onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          setError("");
+          try {
+            const data = Object.fromEntries(new FormData(event.currentTarget));
+            done((await api<{ user: User }>("auth/login", { ...data, role: "admin" })).user);
+          } catch (problem) {
+            setError(problem.message);
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          <label>Email address<input name="email" type="email" autoComplete="username" spellCheck={false} required /></label>
+          <PasswordField name="password" label="Password" autoComplete="current-password" minLength={1} />
+          {error && <p role="alert">{error}</p>}
+          <button type="submit" className="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in as administrator"}</button>
+        </form>
+        <a href="/admin/setup">Set up the first administrator</a>
+        <a href="/">Go to student and teacher sign in</a>
+      </section>
+    </main>
+  );
 }
 function notifyTabs() {
   // Only share a change signal. Session credentials remain in the HttpOnly cookie.
@@ -249,12 +208,40 @@ function notifyTabs() {
     // Storage restrictions should not interrupt sign-in or sign-out.
   }
 }
+
+function QuickFind({ go, close, teacher }: { go: (page: Page) => void; close: () => void; teacher: boolean }) {
+  const [query, search] = useState("");
+  const exams = useData("exams"), tasks = useData("tasks"), notes = useData("notes");
+  const term = query.trim().toLowerCase();
+  const places = (Object.keys(pages) as Page[]).map((page) => ({ title: page as string, kind: "Page", page }));
+  const records = [
+    ...(exams.data ?? []).map((e) => ({ title: e.title, kind: e.kind === "exam" ? "Exam" : "Interview", page: (e.kind === "exam" ? "Exams" : "Interviews") as Page })),
+    ...(tasks.data ?? []).map((t) => ({ title: t.title, kind: "Assignment", page: "Assignments" as Page })),
+    ...(notes.data ?? []).map((n) => ({ title: n.title, kind: "Resource", page: "Library" as Page })),
+  ];
+  const found = (term ? [...places, ...records].filter((item) => (item.title + " " + item.kind).toLowerCase().includes(term)) : places).slice(0, 9);
+  return (
+    <Modal title="Find in Iris" close={close} className="quick-find">
+      <form className="stack" onSubmit={(event) => { event.preventDefault(); if (found[0]) go(found[0].page); }}>
+        <label className="search"><Search aria-hidden="true" /><input autoFocus type="search" aria-label="Find a page, assessment or resource" placeholder={teacher ? "Find a page, paper or resource" : "Find a page, exam or resource"} value={query} onChange={(event) => search(event.target.value)} /></label>
+        <ul className="plain-list">
+          {found.map((item, i) => <li key={i}><button type="button" onClick={() => go(item.page)}><span>{item.title}</span><small>{item.kind}</small></button></li>)}
+        </ul>
+        {!found.length && <p>Nothing matches “{query}”.</p>}
+      </form>
+    </Modal>
+  );
+}
 export default function App() {
   const [user, set] = useState<User | null>(),
-    [page, go] = useState<Page>("Overview"),
+    [page, setPage] = useState<Page>(pageFromAddress),
     [locked, lock] = useState(false),
     [error, message] = useState("");
-  const [connections, showConnections] = useState(false);
+  const [menu, showMenu] = useState(false);
+  const [finding, find] = useState(false);
+  const [visit, setVisit] = useState(0);
+  const held = useRef(false);
+  held.current = locked;
   const [sessionError, setSessionError] = useState("");
   const [sessionCheck, retrySession] = useState(0);
   useEffect(() => {
@@ -264,11 +251,17 @@ export default function App() {
       message("");
       setSessionError("");
       set(null);
-      go("Overview");
       lock(false);
-      showConnections(false);
+      showMenu(false);
+      find(false);
     };
-    window.addEventListener("signed-out", reset);
+    const signedOut = () => {
+      reset();
+      setPage("Overview");
+      // Keep invitation and password links, which also live in the address.
+      if (window.location.hash.startsWith("#/")) window.history.replaceState(null, "", window.location.pathname);
+    };
+    window.addEventListener("signed-out", signedOut);
     function onChange(event: StorageEvent) {
       if (event.key === "iris-session-change") reset();
     }
@@ -294,15 +287,45 @@ export default function App() {
     );
     return () => {
       active = false;
-      window.removeEventListener("signed-out", reset);
+      window.removeEventListener("signed-out", signedOut);
       window.removeEventListener("storage", onChange);
       window.removeEventListener("pageshow", onRestore);
     };
   }, [sessionCheck]);
+  const academic = user?.role === "student" || user?.role === "teacher";
+  const inbox = useInbox(academic && !locked);
+  useEffect(() => {
+    function follow() {
+      const { hash } = window.location;
+      // Skip links use plain fragments. No fragment is the page shown after signing in.
+      if (hash && !hash.startsWith("#/")) return;
+      // Browser Back must not drop someone out of a running exam or an open editor.
+      if (held.current) window.history.pushState(null, "", address(pageRef.current));
+      else setPage(pageFromAddress(hash));
+    }
+    function shortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !held.current) {
+        event.preventDefault();
+        find(true);
+      }
+    }
+    window.addEventListener("hashchange", follow);
+    window.addEventListener("keydown", shortcut);
+    return () => {
+      window.removeEventListener("hashchange", follow);
+      window.removeEventListener("keydown", shortcut);
+    };
+  }, []);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  useEffect(() => {
+    document.title = academic ? page + " | Iris" : "Iris";
+  }, [page, academic]);
   if (window.location.pathname === "/admin/setup") return <InitialAdminSetup />;
   if (user === undefined && sessionError)
     return (
       <main className="center stack">
+        <Aperture size={64} open={0.12} />
         <h1>Couldn’t check your session</h1>
         <p role="alert">{sessionError}</p>
         <button
@@ -315,7 +338,7 @@ export default function App() {
         </button>
       </main>
     );
-  if (user === undefined) return <div className="center">Opening Iris…</div>;
+  if (user === undefined) return <div className="center"><Loading>Opening Iris…</Loading></div>;
   if (!user)
     return (
       (window.location.pathname === "/admin" ? <AdminAuth
@@ -335,62 +358,47 @@ export default function App() {
     window.dispatchEvent(new Event("signed-out"));
     notifyTabs();
   };
-  if (invitationToken()) return <main className="center stack"><h1>Teacher invitation</h1><p>Sign out of your current account before accepting this invitation.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
-  if (window.location.pathname === "/admin" && user.role !== "admin") return <main className="admin-invitation-page"><section className="admin-panel"><h1>Administrator sign in</h1><p>You are signed in as a {user.role}. Sign out to use an administrator account.</p><button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out</button><a href="/">Return to Iris</a></section></main>;
-  if (user.role === "admin") return window.location.pathname === "/admin" ? <Administration user={user} signOut={signOut} /> : <main className="admin-invitation-page"><section className="admin-panel"><h1>Iris administration</h1><p>Your administrator workspace is at its own address.</p><a href="/admin">Open administration</a></section></main>;
+  if (invitationToken() || resetToken()) return <main className="center stack"><h1>{resetToken() ? "Password link" : "Teacher invitation"}</h1><p>Sign out of your current account before using this link.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
+  if (window.location.pathname === "/admin" && user.role !== "admin") return <main className="solo-page"><section className="panel stack"><h1>Administrator sign in</h1><p>You are signed in as a {user.role}. Sign out to use an administrator account.</p><button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out</button><a href="/">Return to Iris</a></section></main>;
+  if (user.role === "admin") return window.location.pathname === "/admin" ? <Administration user={user} signOut={signOut} /> : <main className="solo-page"><section className="panel stack"><h1>Iris administration</h1><p>Your administrator workspace is at its own address.</p><a href="/admin">Open administration</a></section></main>;
   const teacher = user.role === "teacher";
-  const PageIcon = pages[page];
+  function go(next: Page) {
+    showMenu(false);
+    find(false);
+    setPage(next);
+    setVisit((count) => count + 1);
+    if (window.location.hash !== address(next)) window.history.pushState(null, "", address(next));
+    window.scrollTo({ top: 0 });
+  }
+  const { about, teacher: aboutForTeachers } = pages[page];
   return (
-    <div className={"workspace " + (locked ? "focus" : "")}>
-      {!locked && <a className="skip-link" href="#workspace-main">Skip to main content</a>}
+    <div className={"workspace" + (locked ? " focus" : "")}>
+      {!locked && <SkipLink to="workspace-main">Skip to main content</SkipLink>}
       {!locked && (
-        <aside>
+        <aside className={menu ? "menu-open" : ""}>
           <Brand />
           <nav aria-label="Workspace sections">
-            {Object.entries(pages).map(([p, Icon]) => (
-              <button
-                key={p}
-                aria-current={page === p ? "page" : undefined}
-                onClick={() => go(p as Page)}
-              >
-                <span className="dock-icon" aria-hidden="true"><Icon /></span>
-                {p}
-              </button>
+            {groups.map((group) => (
+              <div className="nav-group" key={group.name} role="group" aria-label={group.name}>
+                <span className="nav-title" aria-hidden="true">{group.name}</span>
+                {group.pages.map((p) => {
+                  const { Icon } = pages[p];
+                  return (
+                    <button key={p} className={primary.includes(p) ? "nav-primary" : undefined} aria-current={page === p ? "page" : undefined} onClick={() => go(p)}>
+                      <Icon aria-hidden="true" />{p}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
+            <button className="nav-more" aria-expanded={menu} onClick={() => showMenu(!menu)}>{menu ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}{menu ? "Close" : "More"}</button>
           </nav>
-          <div className="connections">
-            <button
-              type="button"
-              aria-expanded={connections}
-              onClick={() => showConnections(!connections)}
-            >
-              Account connections
-            </button>
-            {connections && (
-              <GoogleLogin role={user.role} link complete={() => {}} />
-            )}
-          </div>
           <div className="account">
-            <b>{user.name[0].toUpperCase()}</b>
-            <div>
-              <strong>{user.name}</strong>
-              <small>{user.role}</small>
-            </div>
-            <button
-              title="Sign out"
-              aria-label="Sign out"
-              onClick={async () => {
-                try {
-                  await api("auth/logout", {});
-                  window.dispatchEvent(new Event("signed-out"));
-                  notifyTabs();
-                } catch (e) {
-                  message(e.message);
-                }
-              }}
-            >
-              <LogOut />
+            <button className="account-link" aria-label={`Account, ${user.name}`} aria-current={page === "Account" ? "page" : undefined} onClick={() => go("Account")}>
+              <b aria-hidden="true">{user.name[0].toUpperCase()}</b>
+              <span><strong>{user.name}</strong><small>{user.role}</small></span>
             </button>
+            <button className="icon-button" title="Sign out" aria-label="Sign out" onClick={() => signOut().catch((problem) => message(problem.message))}><LogOut aria-hidden="true" /></button>
           </div>
         </aside>
       )}
@@ -398,49 +406,32 @@ export default function App() {
         <div className="inner">
           {error && <div role="alert">{error}</div>}
           {!locked && (
-            <header className={page === "Overview" ? "overview-heading" : "module-heading"}>
+            <header className={page === "Overview" ? "page-heading overview-heading" : "page-heading"}>
               <div>
-                <div className="kicker">{teacher ? "Teacher" : "Student"} workspace</div>
                 <h1>{page}</h1>
-                <p className="page-context">{pageContext[page]}</p>
+                <p>{(teacher && aboutForTeachers) || about}</p>
               </div>
-              {page === "Overview" ? (
-                <div className="page-icon" aria-hidden="true"><PageIcon size={30} strokeWidth={1.8} /></div>
-              ) : (
-                <div className="module-art">
-                  <Suspense fallback={<div className="page-icon"><PageIcon size={30} /></div>}>
-                    <IrisScene section={page} />
-                  </Suspense>
-                </div>
-              )}
+              {page !== "Overview" && <div className="page-object"><Suspense fallback={null}><IrisScene section={page} /></Suspense></div>}
+              <div className="page-tools">
+                <button className="icon-button" aria-label="Find in Iris" title="Find in Iris (Ctrl K)" onClick={() => find(true)}><Search aria-hidden="true" /></button>
+                <NotificationBell controls={inbox} go={go} />
+              </div>
             </header>
           )}
-          <Suspense fallback={<p>Loading…</p>}>
-            <WorkspaceMotion key={page} enabled={!locked}>
-              {page === "Overview" ? (
-                <Dashboard user={user} go={go} />
-              ) : page === "Exams" || page === "Interviews" ? (
-                <Catalog
-                  key={page}
-                  kind={page === "Exams" ? "exam" : "interview"}
-                  teacher={teacher}
-                  lock={lock}
-                  results={() => {
-                    lock(false);
-                    go("Results");
-                  }}
-                />
-              ) : page === "Results" ? (
-                <Results teacher={teacher} />
-              ) : (
-                <div className="campus-surface">
-                  <Campus key={page} page={page} teacher={teacher} />
-                </div>
-              )}
-            </WorkspaceMotion>
+          <Suspense fallback={<Loading />}>
+            <div key={page + visit} className={locked ? "view-surface" : "view-surface is-entering"}>
+              {page === "Overview" ? <Dashboard user={user} go={go} />
+                : page === "Exams" || page === "Interviews" ? <Catalog kind={page === "Exams" ? "exam" : "interview"} teacher={teacher} lock={lock} results={() => { lock(false); go("Results"); }} />
+                : page === "Results" ? <Results teacher={teacher} />
+                : page === "Notebook" ? <Notebook />
+                : page === "Notifications" ? <NotificationCentre controls={inbox} go={go} />
+                : page === "Account" ? <Account user={user} />
+                : <Campus page={page} teacher={teacher} />}
+            </div>
           </Suspense>
         </div>
       </main>
+      {finding && !locked && <QuickFind go={go} close={() => find(false)} teacher={teacher} />}
     </div>
   );
 }

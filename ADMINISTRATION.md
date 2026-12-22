@@ -4,7 +4,7 @@
 
 | Role | Access |
 | --- | --- |
-| Administrator | Account search and management, teacher invitations, approval, suspension, restoration, role changes between student and teacher, recent account audit history. |
+| Administrator | Usage overview, account search and management, teacher invitations, approval, suspension, restoration, role changes between student and teacher, password links, announcements, database update, recent account audit history. |
 | Teacher | Existing teacher workspace and assessment and class operations. |
 | Student | Existing student workspace and assigned learning activities. |
 
@@ -24,6 +24,24 @@ Set `IRIS_ADMIN_SETUP_KEY` as a Production Secret environment variable in Vercel
 After the database migration and deployment are complete, visit `https://<your-Iris-domain>/admin/setup`. Enter the key, your name, your verified institutional email and a new password. This creates the first administrator account. The setup endpoint closes permanently when an administrator exists, including across concurrent deployment instances. Visit `https://<your-Iris-domain>/admin` to sign in. Remove the setup secret from the Vercel project and redeploy after setup. [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
 
 The setup form is disabled when the secret is absent. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
+
+## Turning on the campus tools
+
+Notifications, the notebook, exam conditions, assignment grades, signed-in devices and password links need seven new tables. On Vercel the application never changes the database by itself, so an administrator applies the update once:
+
+1. Take a database backup.
+2. Sign in at `/admin`. The Overview shows **Database update available**.
+3. Choose **Update database**. It adds the new tables and does not change or delete existing ones. Running it again is safe.
+
+`npm run migrate` in backend does the same with the migration identity. Use it if the application's database account is not allowed to create tables. Until the update has run, Iris keeps working without these tools.
+
+## Helping someone who forgot their password
+
+1. Check who is asking, using a contact you already trust.
+2. Under **Accounts**, choose **Password link** next to their name and confirm.
+3. Send them the link privately. It is shown once, works once, lasts 24 hours and needs their email address. A new link replaces the old one.
+
+Changing the password signs out every device that was using the account. Links cannot be created for administrators. The action is recorded in the activity log without the link.
 
 ## How an educator creates an account
 

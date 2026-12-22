@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Aperture, ClipboardList, Copy, LogOut, MailPlus, ShieldCheck, Users, Search } from "lucide-react";
+import { ClipboardList, Copy, Database, KeyRound, LayoutGrid, LogOut, MailPlus, Megaphone, ShieldCheck, Users, Search } from "lucide-react";
 import { api, useData, type User } from "./api";
+import { Columns } from "./charts";
+import { Aperture, Loading, PasswordField, Stat } from "./ui";
 import "./administration.css";
 
 type Account = User & { approved: boolean; suspended: boolean };
@@ -10,8 +12,18 @@ type Invitation = { id: string; email: string; status: "Pending" | "Accepted" | 
 type Audit = { id: string; actor: string; target_email: string; action: string; created_at: string };
 type Action = "approve" | "suspend" | "restore" | "promote_teacher" | "demote_student";
 const actionLabels: Record<Action, string> = { approve: "Approve", suspend: "Suspend", restore: "Restore", promote_teacher: "Make teacher", demote_student: "Make student" };
-const sections = { Accounts: Users, Invitations: MailPlus, "Activity log": ClipboardList };
+const sections = { Overview: LayoutGrid, Accounts: Users, Invitations: MailPlus, Announcements: Megaphone, "Activity log": ClipboardList };
 type Section = keyof typeof sections;
+const about: Record<Section, string> = {
+  Overview: "How Iris is being used, and whether it is up to date.",
+  Accounts: "Approve people, change roles and help anyone who is locked out.",
+  Invitations: "Invite verified educators to create a teacher account.",
+  Announcements: "Send a notification to everyone, or only to students or teachers.",
+  "Activity log": "The latest administration actions.",
+};
+const states = { all: "Everyone", pending: "Awaiting approval", student: "Students", teacher: "Teachers", suspended: "Suspended" };
+type State = keyof typeof states;
+type Summary = { counts: Record<"students" | "teachers" | "pending" | "classes" | "assessments" | "signedIn", number>; submissions: { day: string; total: number }[]; upgraded: boolean };
 
 function Status({ value }: { value: string }) {
   return <span className={`admin-status status-${value.toLowerCase()}`}>{value}</span>;
@@ -22,8 +34,64 @@ function date(value: string) {
   return Number.isNaN(stamp.valueOf()) ? value : stamp.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** Fourteen days ending today, including the days nobody submitted. */
+function lastDays(rows: Summary["submissions"]) {
+  const totals = new Map(rows.map((row) => [row.day, row.total]));
+  return Array.from({ length: 14 }, (_, i) => {
+    const at = new Date(Date.now() - (13 - i) * 86400000);
+    return { name: String(at.getUTCDate()), detail: at.toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" }), value: totals.get(at.toISOString().slice(0, 10)) ?? 0 };
+  });
+}
+
+function Overview({ perform, busy, openAccounts, say }: { perform: (task: () => Promise<void>) => Promise<void>; busy: boolean; openAccounts: (state: State) => void; say: (text: string) => void }) {
+  const { data, error, reload } = useData<Summary>("admin/overview");
+  if (error) return <div role="alert">{error}</div>;
+  if (!data) return <Loading />;
+  const { counts } = data;
+  return <>
+    {!data.upgraded && <section className="panel stack upgrade">
+      <h2><Database aria-hidden="true" />Database update available</h2>
+      <p>This version adds notifications, the notebook, exam conditions, assignment grades and password links. They stay switched off until the database has the new tables.</p>
+      <p>The update only adds new tables. It doesn’t change or delete anything you already have. Take a backup first if your database provider offers one.</p>
+      <div><button className="primary" disabled={busy} onClick={() => {
+        if (!window.confirm("Add the new tables to the Iris database now?")) return;
+        void perform(async () => { await api("admin/database/upgrade", {}); say("Database updated. The new features are on."); reload(); });
+      }}>Update database</button></div>
+    </section>}
+    {counts.pending > 0 && <section className="panel row"><p><strong>{counts.pending} {counts.pending === 1 ? "person is" : "people are"} waiting for approval.</strong></p><button className="primary" onClick={() => openAccounts("pending")}>Review accounts</button></section>}
+    <div className="stats">
+      <Stat label="Students" value={counts.students} /><Stat label="Teachers" value={counts.teachers} /><Stat label="Classes" value={counts.classes} />
+      <Stat label="Published assessments" value={counts.assessments} /><Stat label="Signed in now" value={counts.signedIn} />
+    </div>
+    <section className="panel"><Columns title="Assessments submitted each day" note="The last 14 days, in UTC." label="Day" unit="Submissions" data={lastDays(data.submissions)} /></section>
+    {data.upgraded && <p className="muted-line"><Database aria-hidden="true" />The database is up to date.</p>}
+  </>;
+}
+
+function Announce({ perform, busy, say }: { perform: (task: () => Promise<void>) => Promise<void>; busy: boolean; say: (text: string) => void }) {
+  return <section className="panel">
+    <form className="stack" onSubmit={(event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const body = Object.fromEntries(new FormData(form));
+      void perform(async () => {
+        const { recipients } = await api<{ recipients: number }>("admin/broadcast", body);
+        say(`Sent to ${recipients} ${recipients === 1 ? "person" : "people"}.`);
+        form.reset();
+      });
+    }}>
+      <label>Title<input name="title" required maxLength={200} /></label>
+      <label>Message<textarea name="message" maxLength={500} rows={4} /></label>
+      <label>Send to<select name="audience" defaultValue="everyone"><option value="everyone">Students and teachers</option><option value="students">Students</option><option value="teachers">Teachers</option></select></label>
+      <div><button className="primary" disabled={busy}><Megaphone aria-hidden="true" />Send announcement</button></div>
+    </form>
+  </section>;
+}
+
 export default function Administration({ user, signOut }: { user: User; signOut: () => Promise<void> }) {
-  const [section, setSection] = useState<Section>("Accounts");
+  const [section, setSection] = useState<Section>("Overview");
+  const [state, setState] = useState<State>("all");
+  const [reset, setReset] = useState<{ email: string; link: string }>();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -34,7 +102,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
   const [confirmation, setConfirmation] = useState<{ account: Account; action: Action }>();
   const confirmButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (confirmation) confirmButton.current?.focus(); }, [confirmation]);
-  const accounts = useData<Accounts>(`admin/accounts?search=${encodeURIComponent(query)}&page=${page}`);
+  const accounts = useData<Accounts>(section === "Accounts" ? `admin/accounts?search=${encodeURIComponent(query)}&page=${page}&state=${state}` : "");
   const invitations = useData<Invitation[]>(section === "Invitations" ? "admin/invitations" : "");
   const audit = useData<Audit[]>(section === "Activity log" ? "admin/audit" : "");
 
@@ -46,7 +114,18 @@ export default function Administration({ user, signOut }: { user: User; signOut:
   }
 
   function changeSection(next: Section) {
-    setSection(next); setConfirmation(undefined); setError(""); setNotice(""); setLink("");
+    setSection(next); setConfirmation(undefined); setError(""); setNotice(""); setLink(""); setReset(undefined);
+  }
+
+  function issueReset(account: Account) {
+    if (!window.confirm(`Create a password link for ${account.name}? Any earlier link stops working.`)) return;
+    void perform(async () => {
+      const { token } = await api<{ token: string }>(`admin/accounts/${account.id}/reset`, {});
+      const url = new URL("/", window.location.origin);
+      url.hash = `password-reset=${token}`;
+      setReset({ email: account.email, link: url.toString() });
+      window.scrollTo({ top: 0 });
+    });
   }
 
   function invite(event: FormEvent<HTMLFormElement>) {
@@ -72,7 +151,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
     <a className="skip-link" href="#admin-main">Skip to main content</a>
     <aside className="admin-sidebar">
       <div className="admin-brand">
-        <Aperture size={31} aria-hidden="true" /> Iris<span>Administration</span>
+        <Aperture size={34} /> Iris<span>Administration</span>
       </div>
       <nav aria-label="Administration sections">
         {(Object.entries(sections) as [Section, typeof Users][]).map(([name, Icon]) => (
@@ -91,39 +170,49 @@ export default function Administration({ user, signOut }: { user: User; signOut:
       <header className="admin-heading">
         <div>
           <h1>{section}</h1>
-          <p>{section === "Accounts" ? "Manage student and teacher access to Iris." : section === "Invitations" ? "Invite verified educators to create a teacher account." : "Review the latest account administration actions."}</p>
+          <p>{about[section]}</p>
         </div>
-        <ShieldCheck size={40} aria-hidden="true" />
       </header>
       {error && <div role="alert" className="admin-message">{error}</div>}
       {notice && <p role="status" className="admin-message admin-success">{notice}</p>}
+      {section === "Overview" && <Overview perform={perform} busy={busy} say={setNotice} openAccounts={(next) => { changeSection("Accounts"); setState(next); setPage(1); }} />}
+      {section === "Announcements" && <Announce perform={perform} busy={busy} say={setNotice} />}
+      {section === "Accounts" && reset && <section className="panel stack">
+        <h2>Password link for {reset.email}</h2>
+        <div className="admin-link">
+          <label>Private link<input readOnly value={reset.link} onFocus={(e) => e.target.select()} /></label>
+          <button onClick={() => void perform(async () => { await navigator.clipboard.writeText(reset.link); setNotice("Password link copied."); })}><Copy aria-hidden="true" />Copy link</button>
+          <small>Shown once. It works once, for 24 hours, and only with this person’s email address. Check who is asking before you send it.</small>
+        </div>
+      </section>}
       {section === "Accounts" && <>
         {accounts.data && <div className="admin-metrics" aria-label="Account totals">
           {([ ["total", "All accounts"], ["teachers", "Approved teachers"], ["students", "Approved students"], ["pending", "Awaiting approval"], ["suspended", "Suspended"] ] as const).map(([key, label]) => (
             <article key={key}><span>{label}</span><strong>{accounts.data!.counts[key]}</strong></article>
           ))}
         </div>}
-        <section className="admin-panel">
+        <section className="panel stack">
           <form className="admin-search" onSubmit={(e) => { e.preventDefault(); setPage(1); setQuery(search.trim()); accounts.reload(); }}>
             <label>
               <Search size={18} aria-hidden="true" />
               <input name="search" type="search" aria-label="Search accounts" placeholder="Search by name or email…" autoComplete="off" spellCheck={false} value={search} onChange={(e) => setSearch(e.target.value)} maxLength={200} />
             </label>
+            <select aria-label="Show accounts" value={state} onChange={(e) => { setState(e.target.value as State); setPage(1); }}>{Object.entries(states).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
             <button type="submit">Search</button>
-            <button type="button" className="admin-primary" onClick={() => changeSection("Invitations")}><MailPlus size={18} aria-hidden="true" />Invite teacher</button>
+            <button type="button" className="primary" onClick={() => changeSection("Invitations")}><MailPlus size={18} aria-hidden="true" />Invite teacher</button>
           </form>
           {accounts.error && <p role="alert">{accounts.error} <button onClick={accounts.reload}>Retry</button></p>}
           {!accounts.data && !accounts.error && <p role="status">Loading accounts…</p>}
           {confirmation && <div className="admin-confirm" role="group" aria-label="Confirm account change">
             <p><strong>{actionLabels[confirmation.action]} {confirmation.account.name}?</strong> Existing sessions will be ended.</p>
-            <button ref={confirmButton} disabled={busy} className="admin-primary" onClick={() => void perform(async () => {
+            <button ref={confirmButton} disabled={busy} className="primary" onClick={() => void perform(async () => {
               await api(`admin/accounts/${confirmation.account.id}`, { action: confirmation.action });
               setNotice("Account access updated."); setConfirmation(undefined); accounts.reload();
             })}>Confirm {actionLabels[confirmation.action].toLowerCase()}</button>
             <button disabled={busy} onClick={() => setConfirmation(undefined)}>Cancel</button>
           </div>}
           {accounts.data && <>
-            <div className="admin-table-wrap">
+            <div className="table-wrap">
               <table>
                 <thead><tr><th scope="col">Name / email</th><th scope="col">Role</th><th scope="col">Access</th><th scope="col">Actions</th></tr></thead>
                 <tbody>{accounts.data.accounts.map((account) => {
@@ -137,8 +226,9 @@ export default function Administration({ user, signOut }: { user: User; signOut:
                     <td data-label="Access"><Status value={account.suspended ? "Suspended" : account.approved ? "Active" : "Pending"} /></td>
                     <td data-label="Actions"><div className="admin-actions">
                       {account.role === "admin" ? <small>Operator managed</small> : actions.map((action) => (
-                        <button key={action} disabled={busy} className={action === "approve" ? "admin-primary" : undefined} onClick={() => accountAction(account, action)} aria-label={`${actionLabels[action]} ${account.name}`}>{actionLabels[action]}</button>
+                        <button key={action} disabled={busy} className={action === "approve" ? "primary" : undefined} onClick={() => accountAction(account, action)} aria-label={`${actionLabels[action]} ${account.name}`}>{actionLabels[action]}</button>
                       ))}
+                      {account.role !== "admin" && !account.suspended && <button disabled={busy} onClick={() => issueReset(account)} aria-label={`Create password link for ${account.name}`}><KeyRound aria-hidden="true" />Password link</button>}
                     </div></td>
                   </tr>;
                 })}</tbody>
@@ -150,12 +240,12 @@ export default function Administration({ user, signOut }: { user: User; signOut:
         </section>
       </>}
       {section === "Invitations" && <>
-        <section className="admin-panel admin-invite">
+        <section className="panel stack">
           <h2>New teacher invitation</h2>
           <p>Links are valid for 72 hours and can be used once. The teacher's account will await your approval after registration.</p>
           <form onSubmit={invite}>
             <label>Institutional email<input name="email" type="email" autoComplete="email" placeholder="teacher@school.edu" spellCheck={false} required maxLength={254} /></label>
-            <button className="admin-primary" disabled={busy}><MailPlus size={19} aria-hidden="true" />Create invitation</button>
+            <button className="primary" disabled={busy}><MailPlus size={19} aria-hidden="true" />Create invitation</button>
           </form>
           {link && <div className="admin-link">
             <label>Private invitation link<input name="invitation" readOnly value={link} onFocus={(e) => e.target.select()} /></label>
@@ -163,12 +253,12 @@ export default function Administration({ user, signOut }: { user: User; signOut:
             <small>The link is shown once. Send it through your trusted communication channel.</small>
           </div>}
         </section>
-        <section className="admin-panel">
+        <section className="panel stack">
           <h2>Recent invitations</h2>
           {invitations.error && <p role="alert">{invitations.error} <button onClick={invitations.reload}>Retry</button></p>}
           {!invitations.data && !invitations.error && <p role="status">Loading invitations…</p>}
           {invitations.data && <>
-            <div className="admin-table-wrap"><table>
+            <div className="table-wrap"><table>
               <thead><tr><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Expires</th><th scope="col">Actions</th></tr></thead>
               <tbody>{invitations.data.map((item) => <tr key={item.id}>
                 <td data-label="Email">{item.email}</td><td data-label="Status"><Status value={item.status} /></td><td data-label="Expires">{date(item.expires_at)}</td>
@@ -184,12 +274,12 @@ export default function Administration({ user, signOut }: { user: User; signOut:
           </>}
         </section>
       </>}
-      {section === "Activity log" && <section className="admin-panel">
+      {section === "Activity log" && <section className="panel stack">
         <h2>Recent account activity</h2>
         {audit.error && <p role="alert">{audit.error} <button onClick={audit.reload}>Retry</button></p>}
         {!audit.data && !audit.error && <p role="status">Loading activity…</p>}
         {audit.data && <>
-          <div className="admin-table-wrap"><table>
+          <div className="table-wrap"><table>
             <thead><tr><th scope="col">Action</th><th scope="col">Account</th><th scope="col">Administrator</th><th scope="col">Time</th></tr></thead>
             <tbody>{audit.data.map((item) => <tr key={item.id}><td data-label="Action">{item.action.replaceAll("_", " ")}</td><td data-label="Account">{item.target_email}</td><td data-label="Administrator">{item.actor}</td><td data-label="Time">{date(item.created_at)}</td></tr>)}</tbody>
           </table></div>
@@ -212,13 +302,13 @@ export function TeacherInvitation({ token, finish }: { token: string; finish: ()
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   }
 
-  return <main className="admin-invitation-page">
-    <section className="admin-panel">
-      <Aperture size={36} aria-hidden="true" />
+  return <main className="solo-page">
+    <section className="panel stack">
+      <Aperture size={44} />
       <h1>{accepted ? "Registration received" : "Join Iris as a teacher"}</h1>
       {accepted ? <>
         <p role="status">Your account is awaiting administration approval. Once approved, sign in using the Teacher option and your new password.</p>
-        <button className="admin-primary" onClick={finish}>Return to sign in</button>
+        <button className="primary" onClick={finish}>Return to sign in</button>
       </> : <>
         <p>Enter the email address where your invitation was received.</p>
         <form className="stack" onSubmit={async (event) => {
@@ -232,9 +322,9 @@ export function TeacherInvitation({ token, finish }: { token: string; finish: ()
         }}>
           <label>Full name<input name="name" required autoComplete="name" maxLength={200} /></label>
           <label>Institutional email<input name="email" type="email" autoComplete="username" spellCheck={false} required maxLength={254} /></label>
-          <label>Password<input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={72} placeholder="At least 12 characters" /></label>
+          <PasswordField name="password" label="Password" autoComplete="new-password" placeholder="At least 12 characters" />
           {error && <div role="alert">{error}</div>}
-          <button className="admin-primary" disabled={busy}>{busy ? "Creating account…" : "Create teacher account"}</button>
+          <button className="primary" disabled={busy}>{busy ? "Creating account…" : "Create teacher account"}</button>
           <button type="button" disabled={busy} onClick={() => { clearInvite(); finish(); }}>Return to sign in</button>
         </form>
       </>}

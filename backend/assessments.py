@@ -126,6 +126,12 @@ def read_policy(db, exam_id):
     return row or dict(NO_POLICY)
 
 
+def code_bytes(code):
+    """Ignore case and outer spaces. bcrypt refuses more than 72 bytes, which a
+    short code in a non-Latin script can exceed, so hash to a fixed length first."""
+    return sha256(code.strip().casefold().encode()).hexdigest().encode()
+
+
 def save_policy(db, exam_id, data):
     code = data.accessCode.strip() if data.accessCode is not None else None
     if data.closesAt or data.holdResults or data.trackFocus or code:
@@ -138,7 +144,7 @@ def save_policy(db, exam_id, data):
     # A short classroom code is throttled per student, so a light hash keeps
     # a whole class starting together from queueing on password hashing.
     hashed = current if code is None else (
-        bcrypt.hashpw(code.casefold().encode(), bcrypt.gensalt(6)).decode() if code else None
+        bcrypt.hashpw(code_bytes(code), bcrypt.gensalt(6)).decode() if code else None
     )
     db.run(
         """INSERT INTO exam_policies(exam_id,closes_at,held,watch_focus,access_hash) VALUES(%s,%s,%s,%s,%s)
@@ -431,7 +437,7 @@ def start(key: str, data: Start, user: Student, db: DB):
         auth_limit("access-code", user["id"] + key, 10)
         check(
             data.accessCode
-            and bcrypt.checkpw(data.accessCode.strip().casefold().encode(), policy["access_hash"].encode()),
+            and bcrypt.checkpw(code_bytes(data.accessCode), policy["access_hash"].encode()),
             403,
             "Enter the access code from your teacher.",
         )

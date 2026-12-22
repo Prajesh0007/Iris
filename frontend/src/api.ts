@@ -9,6 +9,7 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+const tooSlow = "The server took too long to respond. Try again.";
 export async function api<T = any>(
   path: string,
   data?: unknown,
@@ -27,12 +28,14 @@ export async function api<T = any>(
   }).catch(() => {
     throw Error(
       signal?.aborted
-        ? "The server took too long to respond. Try again."
+        ? tooSlow
         : "Iris could not reach the server. Check your connection and try again.",
     );
   });
   if (response.status === 204) return undefined as T;
   const result = await response.json().catch(() => {
+    // The time limit also covers reading the body, after the status has arrived.
+    if (signal?.aborted) throw Error(tooSlow);
     if (response.status === 413)
       throw new ApiError(413, "The request is too large for this deployment. Choose a smaller attachment or shorten the content.");
     throw Error(
@@ -56,7 +59,8 @@ export function useData<T = any[]>(path: string) {
   useEffect(() => {
     let active = true;
     if (!path) return;
-    set({ path });
+    // Keep showing the current records while the same list is refreshed.
+    set((current) => (current.path === path ? { path, data: current.data } : { path }));
     api<T>(path).then(
       (data) => {
         if (active) set({ path, data });
@@ -74,6 +78,16 @@ export function useData<T = any[]>(path: string) {
     reload: () => refresh((v) => v + 1),
   };
 }
+export async function download(path: string) {
+  // The browser sends the session cookie and streams the file straight to disk.
+  const link = document.createElement("a");
+  link.href = "/api/" + path;
+  link.download = "";
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+export const percent = (score: number, maximum: number) => Math.round((score * 100) / maximum);
 export const when = (value: string) =>
   new Date(value).toLocaleString(undefined, {
     dateStyle: "medium",

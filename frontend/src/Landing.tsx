@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight, BookOpen, Clock3, MessageSquareText } from "lucide-react";
+import BlurText from "./vendor/react-bits/BlurText";
 const IrisScene = lazy(() => import("./IrisScene"));
 
 export function LandingHero({ brand }: { brand: React.ReactNode }) {
@@ -7,19 +8,19 @@ export function LandingHero({ brand }: { brand: React.ReactNode }) {
     <section className="cover">
       {brand}
       <div className="hero-copy">
-        <h1>Make learning visible.</h1>
-        <p>One place for your assessments, classroom work and feedback.</p>
-        <a href="#workspace-guide" className="guide-link">Explore the experience <ArrowDown /></a>
+        <div role="heading" aria-level={1} className="hero-title"><BlurText text="See how learning is going." effect="focus" animateBy="words" delay={90} trigger="load" /></div>
+        <p>Exams, coursework, attendance and feedback for your school, in one place.</p>
+        <a href="#workspace-guide" className="guide-link">See how it works <ArrowDown aria-hidden="true" /></a>
       </div>
-      <Suspense fallback={null}><IrisScene /></Suspense>
+      <div className="cover-scene"><Suspense fallback={null}><IrisScene /></Suspense></div>
     </section>
   );
 }
 
 const guide = [
-  { Icon: Clock3, title: "Make every answer count.", label: "Assessments", description: "Take timed exams, mark questions for review, and resume from saved answers. Teachers can build assessments and review individual responses." },
-  { Icon: MessageSquareText, title: "Practice the conversation.", label: "Interviews", description: "Work through prompts at your own pace, respond thoughtfully, and get feedback from your teacher." },
-  { Icon: BookOpen, title: "Bring the classroom together.", label: "Classroom", description: "Find assignments, resources, attendance and notices alongside your assessment results." },
+  { Icon: Clock3, title: "Exams that don’t lose your work", label: "Assessments", description: "Every answer saves as you type, so a closed laptop costs you nothing but time. Teachers see who has started, and which questions went badly." },
+  { Icon: MessageSquareText, title: "Interview practice with real feedback", label: "Interviews", description: "Teachers set the prompts. Students answer in writing and get marks and comments on each response." },
+  { Icon: BookOpen, title: "The rest of the school day", label: "Classroom", description: "Assignments, shared files, attendance, notices and a private notebook that turns into revision cards." },
 ];
 
 export function WorkspaceGuide() {
@@ -44,8 +45,7 @@ export function WorkspaceGuide() {
   return (
     <section className="workspace-guide" id="workspace-guide">
       <div className="guide-heading">
-        <h2>From preparation to progress.</h2>
-        <p>Three workflows. One academic workspace.</p>
+        <h2>What you’ll use Iris for</h2>
       </div>
       <div className="scroll-story" ref={story}>
         <div className="story-stage">
@@ -62,8 +62,8 @@ export function WorkspaceGuide() {
         </div>
       </div>
       <div className="guide-end">
-        <h2>Ready when you are.</h2>
-        <a href="#sign-in" className="primary-access">Open your workspace <ArrowUpRight /></a>
+        <h2>Your school already has a place here.</h2>
+        <a href="#sign-in" className="primary-access">Sign in <ArrowUpRight aria-hidden="true" /></a>
       </div>
     </section>
   );

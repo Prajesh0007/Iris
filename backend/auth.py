@@ -303,6 +303,9 @@ def change_password(data: PasswordChange, user: Account, db: DB, request: Reques
     check(data.password != data.current, 400, "Choose a password you are not already using.")
     db.run("UPDATE users SET password_hash=%s WHERE id=%s", hash_password(data.password, user["email"], user["name"]), user["id"])
     db.run("DELETE FROM sessions WHERE user_id=%s AND digest<>%s", user["id"], digest(request.cookies["iris_session"]))
+    if features.ready(db):
+        # A link issued earlier must not undo the password chosen now.
+        db.run("DELETE FROM password_resets WHERE user_id=%s", user["id"])
     release_login_limit(bucket)
 
 
@@ -319,7 +322,8 @@ def reset_password(data: PasswordReset, request: Request, db: DB):
     features.require(db)
     row = db.one(
         """SELECT r.user_id,u.email,u.name FROM password_resets r JOIN users u ON u.id=r.user_id
-        WHERE r.token_digest=%s AND r.expires_at>UTC_TIMESTAMP() FOR UPDATE""",
+        WHERE r.token_digest=%s AND r.expires_at>UTC_TIMESTAMP()
+          AND u.role<>'admin' AND NOT u.suspended FOR UPDATE""",
         digest(data.token),
     )
     check(row and row["email"].lower() == data.email, 400, "This link is invalid, expired or already used.")

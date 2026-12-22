@@ -71,7 +71,7 @@ def migrate(conn):
           user_id {user} NOT NULL,
           title VARCHAR(200) NOT NULL,
           body TEXT NOT NULL,
-          color VARCHAR(12) NOT NULL DEFAULT 'sage',
+          color VARCHAR(12) NOT NULL DEFAULT 'plain',
           pinned BOOLEAN NOT NULL DEFAULT FALSE,
           created_at DATETIME NOT NULL,
           updated_at DATETIME(6) NOT NULL,

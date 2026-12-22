@@ -23,6 +23,18 @@ test("Assessment policies, attendance, notebook, grading and notifications", asy
   const exam = { title: "Midterm", subject: "Chemistry", kind: "exam", durationMinutes: 30, startTime: null, classId, questions: [question] };
   const latest = async (client) => (await client("notifications")).items[0];
 
+  await t.test("access codes work in every script", async () => {
+    // 40 Tamil letters are 120 bytes, more than bcrypt accepts directly.
+    const code = "\u0b95".repeat(40);
+    const { id } = await teacher("exams", { ...exam, title: "Tamil", accessCode: code }, 201);
+    await ana(`exams/${id}/start`, { accessCode: "\u0b95".repeat(39) + "\u0b99" }, 403);
+    await ana(`exams/${id}/start`, { accessCode: code });
+    await db.execute("DELETE FROM attempts WHERE exam_id=?", [id]);
+    await db.execute("DELETE FROM exams WHERE id=?", [id]);
+    await ana("notifications/read", {}, 204);
+    await ana("notifications/clear", {}, 204);
+  });
+
   await t.test("access codes, closing time and focus reports", async () => {
     await teacher("exams", { ...exam, startTime: new Date(Date.now() + 7200000).toISOString(), closesAt: new Date(Date.now() + 3600000).toISOString() }, 400);
     await teacher("exams", { ...exam, closesAt: new Date(Date.now() - 1000).toISOString() }, 400);
@@ -125,8 +137,8 @@ test("Assessment policies, attendance, notebook, grading and notifications", asy
   });
 
   await t.test("private notebook entries are isolated per account", async () => {
-    const { id } = await ana("notebook", { title: "Titration", body: "Steps", color: "sky" }, 201);
-    await ana("notebook/" + id, { title: "Titration", body: "Updated", color: "clay", pinned: true }, 204, "PUT");
+    const { id } = await ana("notebook", { title: "Titration", body: "Steps", color: "iris" }, 201);
+    await ana("notebook/" + id, { title: "Titration", body: "Updated", color: "stone", pinned: true }, 204, "PUT");
     assert.equal((await ana("notebook"))[0].body, "Updated");
     assert.deepEqual(await ben("notebook"), []);
     assert.deepEqual(await teacher("notebook"), []);
@@ -149,6 +161,7 @@ test("Assessment policies, attendance, notebook, grading and notifications", asy
     const [task] = await ana("tasks");
     await ana("task-submissions", { taskId: task.id, file }, 201);
     const [work] = await teacher("task-submissions");
+    assert.match(work.submitted, /Z$/, "hand-in times must be marked as UTC");
     await ana(`task-submissions/${work.id}/review`, { score: 10, maximum: 10 }, 403);
     await teacher(`task-submissions/${work.id}/review`, { score: 11, maximum: 10 }, 400);
     await teacher(`task-submissions/${work.id}/review`, { score: 8, maximum: 10, feedback: "Label the axes" }, 204);

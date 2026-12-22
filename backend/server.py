@@ -107,6 +107,14 @@ def scheduled_maintenance(request: Request):
 
 @app.get("/api/health")
 def health():
+    # Temporary one-time migration path for this isolated Vercel preview.
+    if os.getenv("VERCEL_ENV") == "preview":
+        with engine.connect() as preview_connection:
+            preview_version = preview_connection.exec_driver_sql(
+                "SELECT version FROM schema_migrations WHERE version=%s", (administration.VERSION,)
+            ).scalar()
+        if not preview_version:
+            migrate()
     with engine.connect() as connection:
         connection.exec_driver_sql("SELECT id FROM users LIMIT 0")
         connection.exec_driver_sql("SELECT bucket FROM auth_limits LIMIT 0")

@@ -62,7 +62,7 @@ function Brand() {
   );
 }
 function Auth({ done }: { done: (u: User) => void }) {
-  const [role, choose] = useState<User["role"]>(window.location.pathname.startsWith("/admin") ? "admin" : "student"),
+  const [role, choose] = useState<"student" | "teacher">("student"),
     [create, signup] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -112,7 +112,7 @@ function Auth({ done }: { done: (u: User) => void }) {
           </div>
           {!create && (
             <div className="switch">
-              {(["student", "teacher", "admin"] as const).map((r) => (
+              {(["student", "teacher"] as const).map((r) => (
                 <button
                   type="button"
                   key={r}
@@ -122,7 +122,7 @@ function Auth({ done }: { done: (u: User) => void }) {
                     setError("");
                   }}
                 >
-                  {r === "student" ? <GraduationCap /> : r === "teacher" ? <BookOpen /> : <ShieldCheck />}
+                  {r === "student" ? <GraduationCap /> : <BookOpen />}
                   {r}
                 </button>
               ))}
@@ -186,10 +186,10 @@ function Auth({ done }: { done: (u: User) => void }) {
                 : "New to Iris? Create a student account"}
             </button>
           ) : (
-            <small>{role === "teacher" ? "Teacher access is granted by your administrator." : "Administrator access is created by the Iris operator."}</small>
+            <small>Teacher access is granted by your administrator.</small>
           )}
         </form>
-        {!create && role !== "admin" && (
+        {!create && (
           <GoogleLogin
             key={role}
             role={role}
@@ -206,6 +206,39 @@ function Auth({ done }: { done: (u: User) => void }) {
       <WorkspaceGuide />
     </main>
   );
+}
+function AdminAuth({ done }: { done: (u: User) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [show, reveal] = useState(false);
+  return <main className="admin-invitation-page">
+    <section className="admin-panel admin-login-panel">
+      <Aperture size={36} aria-hidden="true" />
+      <p className="admin-eyebrow"><ShieldCheck size={16} aria-hidden="true" /> Iris administration</p>
+      <h1>Administrator sign in</h1>
+      <p>Manage accounts and teacher access.</p>
+      <form className="stack" onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setError("");
+        try {
+          const data = Object.fromEntries(new FormData(event.currentTarget));
+          const result = await api<{ user: User }>("auth/login", { ...data, role: "admin" });
+          done(result.user);
+        } catch (problem) {
+          setError(problem instanceof Error ? problem.message : "Sign in failed.");
+        } finally {
+          setBusy(false);
+        }
+      }}>
+        <label>Email address<input name="email" type="email" autoComplete="username" spellCheck={false} required /></label>
+        <label>Password<span className="password"><input name="password" type={show ? "text" : "password"} autoComplete="current-password" required /><button type="button" aria-label={show ? "Hide password" : "Show password"} onClick={() => reveal(!show)}>{show ? <EyeOff /> : <Eye />}</button></span></label>
+        {error && <p role="alert" className="admin-message">{error}</p>}
+        <button type="submit" className="admin-primary" disabled={busy}>{busy ? "Signing in…" : "Sign in as administrator"}</button>
+      </form>
+      <a href="/">Go to student and teacher sign in</a>
+    </section>
+  </main>;
 }
 function notifyTabs() {
   // Only share a change signal. Session credentials remain in the HttpOnly cookie.
@@ -284,12 +317,17 @@ export default function App() {
   if (user === undefined) return <div className="center">Opening Iris…</div>;
   if (!user)
     return (
-      <Auth
+      (window.location.pathname === "/admin" ? <AdminAuth
         done={(account) => {
           set(account);
           notifyTabs();
         }}
-      />
+      /> : <Auth
+        done={(account) => {
+          set(account);
+          notifyTabs();
+        }}
+      />)
     );
   const signOut = async () => {
     await api("auth/logout", {});
@@ -297,7 +335,8 @@ export default function App() {
     notifyTabs();
   };
   if (invitationToken()) return <main className="center stack"><h1>Teacher invitation</h1><p>Sign out of your current account before accepting this invitation.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
-  if (user.role === "admin") return <Administration user={user} signOut={signOut} />;
+  if (window.location.pathname === "/admin" && user.role !== "admin") return <main className="admin-invitation-page"><section className="admin-panel"><h1>Administrator sign in</h1><p>You are signed in as a {user.role}. Sign out to use an administrator account.</p><button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out</button><a href="/">Return to Iris</a></section></main>;
+  if (user.role === "admin") return window.location.pathname === "/admin" ? <Administration user={user} signOut={signOut} /> : <main className="admin-invitation-page"><section className="admin-panel"><h1>Iris administration</h1><p>Your administrator workspace is at its own address.</p><a href="/admin">Open administration</a></section></main>;
   const teacher = user.role === "teacher";
   const PageIcon = pages[page];
   return (

@@ -1,11 +1,12 @@
 .admin-shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100dvh; }
-aside.admin-sidebar { background: #1d1e22; color: #ededf0; border: 0; }
-.admin-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 11px; padding-left: 10px; font-size: 25px; font-weight: 800; letter-spacing: -0.04em; }
-.admin-brand span { width: 100%; font-size: 14px; font-weight: 600; letter-spacing: 0; color: #a8aab3; }
+aside.admin-sidebar { background: #15151c; color: #ededf0; border: 0; }
+.admin-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 11px; padding-left: 10px; font-size: 25px; font-weight: 700; letter-spacing: -0.04em; }
+.admin-brand span { width: 100%; font-size: 14px; font-weight: 560; letter-spacing: 0; color: #a8aab3; }
 .admin-sidebar nav { gap: 3px; }
 aside.admin-sidebar nav button { color: #b9bbc4; }
 aside.admin-sidebar nav button:hover { background: rgb(255 255 255 / .07); color: #fff; }
 aside.admin-sidebar nav button[aria-current="page"] { background: rgb(255 255 255 / .14); color: #fff; }
+aside.admin-sidebar nav button[aria-current="page"] svg { color: #b4b7ff; }
 .admin-user { display: flex; align-items: center; gap: 11px; padding: 14px 8px 4px; border-top: 1px solid rgb(255 255 255 / .16); }
 .admin-user div { flex: 1; }
 .admin-user strong { display: block; line-height: 1.3; }
@@ -15,19 +16,19 @@ aside.admin-sidebar nav button[aria-current="page"] { background: rgb(255 255 25
 .admin-content { display: grid; align-content: start; gap: 20px; width: min(1180px, 100%); margin-inline: auto; padding: 34px clamp(18px, 3.4vw, 52px) 64px; }
 .admin-content .stats { margin: 0; }
 .admin-heading > div { display: grid; gap: 5px; }
-.admin-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 2px; overflow: hidden; border-radius: 16px; background: var(--edge); box-shadow: var(--lift); }
+.admin-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 2px; overflow: hidden; border-radius: 20px; background: var(--edge); box-shadow: var(--lift); }
 .admin-metrics article { padding: 16px 19px; background: var(--surface); }
-.admin-metrics span { display: block; color: var(--muted); font-size: 13px; }
+.admin-metrics span { display: block; color: var(--muted); font-size: 14px; }
 .admin-metrics strong { font-size: 25px; letter-spacing: -0.03em; }
 .admin-search { display: flex; flex-wrap: wrap; gap: 10px; }
 .admin-search label { position: relative; flex: 1 1 240px; }
-.admin-search label svg { position: absolute; left: 13px; top: 13px; color: var(--muted); }
-.admin-search label input { padding-left: 40px; }
-.admin-search select { width: auto; }
+.admin-search label svg { position: absolute; left: 16px; top: 14px; color: var(--muted); }
+.admin-search label input { padding-left: 44px; border-radius: 99px; }
+.admin-search select { width: auto; border-radius: 99px; padding-inline: 18px 38px; }
 .admin-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.admin-actions button { min-height: 36px; padding: 5px 12px; font-size: 13px; }
+.admin-actions button { min-height: 36px; padding: 5px 12px; font-size: 14px; }
 .admin-role { text-transform: capitalize; }
-.admin-status { display: inline-block; padding: 3px 11px; border-radius: 99px; font-size: 13px; font-weight: 700; background: var(--raised); color: var(--muted); }
+.admin-status { display: inline-block; padding: 3px 11px; border-radius: 99px; font-size: 14px; font-weight: 640; background: var(--raised); color: var(--muted); }
 .admin-status:is(.status-active, .status-accepted) { background: var(--accent-wash); color: var(--accent-ink); }
 .admin-status.status-pending { background: var(--caution-wash); color: var(--caution-ink); }
 .admin-status:is(.status-suspended, .status-revoked) { background: var(--danger-wash); color: var(--danger-ink); }
@@ -37,7 +38,7 @@ aside.admin-sidebar nav button[aria-current="page"] { background: rgb(255 255 25
 .admin-empty { padding: 26px 0; text-align: center; max-width: none; }
 .admin-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
 .admin-link small { grid-column: 1 / -1; }
-.admin-message { padding: 12px 16px; border-radius: 10px; font-weight: 650; max-width: none; }
+.admin-message { padding: 12px 16px; border-radius: 10px; font-weight: 600; max-width: none; }
 .admin-success { background: var(--accent-wash); color: var(--accent-ink); }
 .upgrade { box-shadow: inset 0 0 0 2px var(--accent), var(--lift); }
 .upgrade h2 { display: flex; align-items: center; gap: 10px; }

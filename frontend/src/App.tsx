@@ -11,11 +11,11 @@ import Dashboard from "./Dashboard";
 import InitialAdminSetup from "./InitialAdminSetup";
 import NotificationCentre, { NotificationBell, useInbox } from "./Notifications";
 import { address, groups, pageFromAddress, pages, primary, type Page } from "./pages";
+import Scene from "./Scene";
 import { Aperture, Loading, Modal, PasswordField } from "./ui";
 import "./experience.css";
 const Campus = lazy(() => import("./Campus"));
 const Notebook = lazy(() => import("./Notebook"));
-const IrisScene = lazy(() => import("./IrisScene"));
 
 function Brand() {
   return <div className="brand"><Aperture size={34} />Iris</div>;
@@ -411,7 +411,7 @@ export default function App() {
                 <h1>{page}</h1>
                 <p>{(teacher && aboutForTeachers) || about}</p>
               </div>
-              {page !== "Overview" && <div className="page-object"><Suspense fallback={null}><IrisScene section={page} /></Suspense></div>}
+              {page !== "Overview" && <div className="page-object"><Scene section={page} /></div>}
               <div className="page-tools">
                 <button className="icon-button" aria-label="Find in Iris" title="Find in Iris (Ctrl K)" onClick={() => find(true)}><Search aria-hidden="true" /></button>
                 <NotificationBell controls={inbox} go={go} />

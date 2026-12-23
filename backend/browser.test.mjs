@@ -410,6 +410,24 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await second.unroute(sessionEndpoint);
   await second.getByRole("button", { name: "Retry connection" }).click();
   await second.getByText("Test exam", { exact: true }).waitFor();
+
+  // Two marked results put the score columns on the Overview, with a caption that must stay readable.
+  const marked = "**/api/submissions";
+  await second.route(marked, (route) =>
+    route.fulfill({
+      json: [82, 64].map((score, n) => ({ id: `mark-${n}`, title: `Paper ${n}`, status: "Graded", score, maximum: 100 })),
+    }),
+  );
+  await second.reload();
+  const caption = second.getByText("Your last 2 marked scores: 64%, 82%");
+  await caption.waitFor();
+  await second.locator(".welcome-object canvas").waitFor();
+  for (const width of [1280, 390]) {
+    await second.setViewportSize({ width, height: 850 });
+    const [scene, words] = await Promise.all([second.locator(".welcome-object .iris-scene").boundingBox(), caption.boundingBox()]);
+    assert.ok(words.y >= scene.y + scene.height - 1, `caption overlaps the scene at ${width}px`);
+  }
+  await second.unroute(marked);
   await student.open("Sign out");
   await student.see("Welcome back");
   await second.getByText("Welcome back").waitFor({ timeout: 4000 });

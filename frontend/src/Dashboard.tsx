@@ -1,11 +1,10 @@
-import { lazy, Suspense } from "react";
 import { ArrowRight, CalendarDays, ClipboardList, FileText, GraduationCap, ListChecks } from "lucide-react";
 import { percent, useData, when } from "./api";
 import type { User } from "./api";
 import type { Page } from "./pages";
+import Scene from "./Scene";
 import { Loading, Stat, until, useNow } from "./ui";
 
-const IrisScene = lazy(() => import("./IrisScene"));
 type Exam = { id: string; title: string; kind: string; subject: string; durationMinutes: number; startTime?: string; finished?: number; deadline?: number; closesAt?: number | null; publicationState: string };
 type Result = { id: string; title: string; status: string; score: number | null; maximum: number };
 type Agenda = { id: string; title: string; deadline?: string; date?: string };
@@ -66,7 +65,7 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
           <button className="primary" onClick={() => go(action.page)}>{action.text}<ArrowRight aria-hidden="true" /></button>
         </div>
         <figure className="welcome-object">
-          <Suspense fallback={null}><IrisScene key={recent.join()} section="Overview" values={recent} /></Suspense>
+          <Scene key={recent.join()} section="Overview" values={recent} />
           {recent.length > 1 && <figcaption>{teacher ? "The last" : "Your last"} {recent.length} marked scores: {recent.map((score) => score + "%").join(", ")}</figcaption>}
         </figure>
       </section>

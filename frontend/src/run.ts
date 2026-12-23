@@ -25,7 +25,12 @@ function openFrame() {
   const waiting = new Map<number, { settle: (result: Outcome) => void; started?: () => void }>();
   let next = 0;
   let loaded!: () => void;
-  const ready = new Promise<void>((resolve) => { loaded = resolve; });
+  const ready = new Promise<void>((resolve, reject) => {
+    loaded = resolve;
+    setTimeout(() => reject(Error("The code runner couldn’t load. Check your connection, then reload the page.")), 20000);
+  });
+  // Reported when a program is run, not as an unhandled error on the page.
+  ready.catch(() => {});
   const listen = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow) return;
     if (event.data.loaded) return loaded();

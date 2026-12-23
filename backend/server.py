@@ -16,10 +16,11 @@ import auth
 import campus
 import features
 import google_login
+import mail
 import notebook
 import notifications
 from auth import Account
-from db import DB, DatabaseUnavailable, check, engine, migrate
+from db import DB, Database, DatabaseUnavailable, check, engine, migrate
 from normalization import VERSION
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,15 @@ def sweep(cleanup):
         with engine.begin() as conn:
             conn.exec_driver_sql("DELETE FROM sessions WHERE expires<NOW()")
     return assessments.expire()
+
+
+def catch_up():
+    """A serverless instance has no worker, so it does the pending work once as it starts."""
+    sweep(True)
+    with engine.connect() as conn:
+        current = features.ready(Database(conn))
+    if not current:
+        features.upgrade()
 
 
 async def maintenance():
@@ -45,8 +55,13 @@ async def maintenance():
 
 @asynccontextmanager
 async def lifespan(app):
-    # Run schema migration as a separate release step on serverless deployments.
     if os.getenv("VERCEL") == "1":
+        # The base schema stays a separate release step. This only ever adds tables, and
+        # Iris runs without them, so a failure must not stop the instance.
+        try:
+            await asyncio.to_thread(catch_up)
+        except Exception as exc:  # noqa: BLE001 - keep serving
+            logger.error("Startup work failed: %s", type(exc).__name__)
         yield
         engine.dispose()
         return
@@ -102,7 +117,7 @@ def root():
 
 @app.get("/api/config")
 def config():
-    return {"maxUploadBytes": campus.upload_limit()}
+    return {"maxUploadBytes": campus.upload_limit(), "email": mail.enabled()}
 
 
 @app.get("/api/features")

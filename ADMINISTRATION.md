@@ -25,17 +25,30 @@ After the database migration and deployment are complete, visit `https://<your-I
 
 The setup form is disabled when the secret is absent. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
 
-## Turning on the campus tools
+## The campus tools and the database
 
-Notifications, the notebook, exam conditions, assignment grades, signed-in devices and password links need seven new tables. On Vercel the application never changes the database by itself, so an administrator applies the update once:
+Notifications, the notebook, exam conditions, assignment grades, signed-in devices and password links need seven extra tables. Iris adds them by itself the first time a new version starts. It only adds tables, never changes or deletes existing ones, and starting again is safe.
 
-1. Take a database backup.
-2. Sign in at `/admin`. The Overview shows **Database update available**.
-3. Choose **Update database**. It adds the new tables and does not change or delete existing ones. Running it again is safe.
+If the application's database account is not allowed to create tables, Iris keeps working without these tools and the administrator's Overview shows **Update database**. Run `npm run migrate` in backend with an identity that can create tables.
 
-`npm run migrate` in backend does the same with the migration identity. Use it if the application's database account is not allowed to create tables. Until the update has run, Iris keeps working without these tools.
+## Turning on email
+
+Without a mail account, an administrator passes on password links and invitations by hand. With one, people can request their own password link from the sign-in page and invitations are emailed to teachers. Add these to the backend's Production environment and redeploy:
+
+| Variable | Value |
+| --- | --- |
+| `SMTP_HOST` | The mail server, for example `smtp.gmail.com` |
+| `SMTP_USER` | The account that sends the mail |
+| `SMTP_PASSWORD` | Its password, stored as a secret. Gmail needs an app password. |
+| `APP_URL` | The address people open Iris at, for example `https://iris-smoky-rho.vercel.app` |
+| `SMTP_PORT` | Optional. 465 by default, or 587 for STARTTLS |
+| `MAIL_FROM` | Optional. The sender shown, if it differs from `SMTP_USER` |
+
+Connections are always encrypted, except to a mail relay on the same machine.
 
 ## Helping someone who forgot their password
+
+If email is turned on, they can choose **Forgot your password?** on the sign-in page. The answer is the same whether or not the address has an account. Otherwise:
 
 1. Check who is asking, using a contact you already trust.
 2. Under **Accounts**, choose **Password link** next to their name and confirm.
@@ -46,7 +59,7 @@ Changing the password signs out every device that was using the account. Links c
 ## How an educator creates an account
 
 1. The administrator signs in, verifies the educator's institutional identity and opens **Invitations**.
-2. Enter the teacher's email and create the invitation. Copy the private link and send it to the verified address through your trusted communication channel. Email delivery is manual because no mail provider is configured.
+2. Enter the teacher's email and create the invitation. Iris emails the link if email is turned on. Otherwise copy the private link and send it to the verified address through your trusted communication channel.
 3. The teacher opens the link, enters the invited email address and chooses a password.
 4. The teacher appears under **Accounts** as Pending. The administrator selects **Approve** and confirms.
 5. The teacher signs in using the **Teacher** option and the password created in step 3.

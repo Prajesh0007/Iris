@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import Field
 
 import features
-from auth import Account, Email, address, auth_limit, digest, hash_password
+import mail
+from auth import Account, Email, address, auth_limit, digest, hash_password, new_reset_token
 from db import DB, Database, Model, Title, check, engine, env, uid
 from normalization import columns
 from notifications import send, send_grouped, student_ids
@@ -166,7 +167,13 @@ def invite(data: Invite, user: Admin, db: DB):
         db.run("""INSERT INTO teacher_invitations(id,email,token_digest,created_by,created_at,expires_at)
             VALUES(%s,%s,%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 72 HOUR))""", key, data.email, digest(token), user["id"])
     audit(db, user, data.email, "teacher_invited")
-    return {"id": key, "token": token}
+    emailed = mail.enabled() and mail.send(
+        data.email,
+        "Your Iris teacher invitation",
+        "You have been invited to teach on Iris. Open this link within 72 hours to create your account. It works once.",
+        "teacher-invitation=" + token,
+    )
+    return {"id": key, "token": token, "emailed": emailed}
 
 
 @router.post("/admin/invitations/{key}/revoke", status_code=204)
@@ -226,10 +233,7 @@ def issue_reset(key: str, user: Admin, db: DB):
     check(target, 404, "Account not found.")
     check(target["role"] != "admin", 403, "Administrator access can only be changed by the operator.")
     check(not target["suspended"], 409, "Restore this account before issuing a password link.")
-    token = secrets.token_urlsafe(32)
-    db.run("DELETE FROM password_resets WHERE user_id=%s", key)
-    db.run("""INSERT INTO password_resets(user_id,token_digest,created_at,expires_at)
-        VALUES(%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 24 HOUR))""", key, digest(token))
+    token = new_reset_token(db, key)
     audit(db, user, target["email"], "password_link_issued")
     return {"token": token}
 

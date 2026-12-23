@@ -91,6 +91,19 @@ test("Student and teacher workflows in Chromium", async (t) => {
         };
       });
   }
+  // Without a mail server, people are sent to their administrator. With one, Iris emails the link.
+  const visitor = await client(320);
+  await visitor.page.getByText("Forgot your password?").click();
+  await visitor.page.getByText("Ask your Iris administrator for a password link.", { exact: false }).waitFor();
+  await visitor.page.route("**/api/config", (route) => route.fulfill({ json: { maxUploadBytes: 1, email: true } }));
+  await visitor.page.route("**/api/auth/forgot", (route) => route.fulfill({ status: 204 }));
+  await visitor.page.reload();
+  await visitor.page.getByText("Forgot your password?").click();
+  await visitor.fill("email", "someone@example.org");
+  await visitor.click("Email me a link");
+  await visitor.page.getByText("If someone@example.org has an Iris account, a link is on its way.", { exact: false }).waitFor();
+  await visitor.fit();
+  await visitor.page.close();
   const teacher = await client(1280),
     student = await client(320);
   const password = randomUUID();

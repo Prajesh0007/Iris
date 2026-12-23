@@ -87,7 +87,8 @@ class ProductionConfigurationTest(TestCase):
             relay.send_message.assert_not_called()
 
     def test_authorized_maintenance(self):
-        with patch.dict(os.environ, {"CRON_SECRET": "test"}), patch("server.sweep", return_value=4) as sweep:
+        with patch.dict(os.environ, {"CRON_SECRET": "test"}), patch("server.sweep", return_value=4) as sweep, patch("server.remind") as remind:
             result = server.scheduled_maintenance(SimpleNamespace(headers={"authorization": "Bearer test"}))
             self.assertEqual(result, {"processed": 4})
             sweep.assert_called_once_with(True)
+            remind.assert_called_once_with()

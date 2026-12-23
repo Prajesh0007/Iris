@@ -2,6 +2,7 @@ import { useState } from "react";
 import { BookOpen, Download, ExternalLink, FileText, Image, Link2, Star, Trash2, Video } from "lucide-react";
 import { api, useData, when } from "./api";
 import { Audience } from "./Composer";
+import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
 import { shrink } from "./photos";
 import { attachment, audience, isPicture, Records, sharedWith, size, useLimit } from "./records";
@@ -98,6 +99,7 @@ export default function Library({ teacher }: { teacher: boolean }) {
                           : <a className="button" href={"/api/notes/" + row.id + "/download"} download><Download aria-hidden="true" />{row.filename}</a>}
                         {teacher && !row.locked && <button className="icon-button" aria-label={"Delete " + row.title} onClick={() => remove(row, "Delete this resource for everyone?")}><Trash2 aria-hidden="true" /></button>}
                       </div>
+                      <Discussion topic="note" id={row.id} count={row.messages} />
                     </Tilt>
                   );
                 })}

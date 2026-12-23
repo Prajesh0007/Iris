@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { CalendarRange, DoorOpen, Pencil, Trash2, Users } from "lucide-react";
+import { CalendarRange, DoorOpen, Pencil, Share2, Trash2, Users } from "lucide-react";
 import { useData } from "./api";
+import { JoinClass, ShareClass } from "./ClassTools";
+import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
 import { Avatar } from "./photos";
 import { Records } from "./records";
@@ -51,10 +53,15 @@ function facts(row: Row) {
 
 export default function Classes({ teacher }: { teacher: boolean }) {
   const totals = useData<Row[]>("attendance/summary");
+  const upgraded = useFeatures();
+  const [sharing, share] = useState<Row>();
+  const [joins, count] = useState(0);
   return (
+    <>
+    {!teacher && upgraded && <JoinClass joined={() => { count(joins + 1); totals.reload(); }} />}
     <Records
-      path="classes" noun="class" Icon={Users} teacher={teacher} refresh={totals.reload}
-      empty={teacher ? "Add a class to share work with it and take attendance." : "You’ll see your classes here once a teacher adds you."}
+      key={joins} path="classes" noun="class" Icon={Users} teacher={teacher} refresh={totals.reload}
+      empty={teacher ? "Add a class to share work with it and take attendance." : "Join a class with the code from your teacher, or wait until they add you."}
       text={(row) => [row.name, row.subject, row.section, row.room, row.term, ...(row.students ?? []).flatMap((s: Row) => [s.email, s.name])].join(" ")}
       form={(row) => <ClassForm row={row} />}
       body={(f) => ({
@@ -65,7 +72,8 @@ export default function Classes({ teacher }: { teacher: boolean }) {
         } : {}),
       })}
     >
-      {(rows, { edit, remove }) => (
+      {(rows, { edit, remove, reload }) => (<>
+        {sharing && <ShareClass row={sharing} close={() => share(undefined)} changed={reload} />}
         <div className="cards">
           {rows.map((row) => {
             const records = (totals.data ?? []).filter((total) => total.classId === row.id);
@@ -79,6 +87,7 @@ export default function Classes({ teacher }: { teacher: boolean }) {
                 <ul className="meta">
                   {row.room && <li><DoorOpen aria-hidden="true" />{row.room}</li>}
                   {(row.startsOn || row.endsOn) && <li><CalendarRange aria-hidden="true" />{row.startsOn ? day(row.startsOn) : "Now"} to {row.endsOn ? day(row.endsOn) : "open end"}</li>}
+                  {teacher && row.teachers?.length > 0 && <li><Users aria-hidden="true" />Shared with {row.teachers.map((t: Row) => t.name).join(", ")}</li>}
                   {!teacher && <li><Users aria-hidden="true" />{row.size} {row.size === 1 ? "student" : "students"}</li>}
                 </ul>
                 <div className="row"><small>{teacher ? "Class attendance" : "Your attendance"}</small><strong>{rate == null ? "Not taken yet" : rate + "%"}{rate != null && rate < row.minimum && <span className="pill warning">Below {row.minimum}%</span>}</strong></div>
@@ -93,14 +102,17 @@ export default function Classes({ teacher }: { teacher: boolean }) {
                   </details>
                   {!row.locked && <div className="row">
                     <button aria-label={"Edit " + row.name} onClick={() => edit(row)}><Pencil aria-hidden="true" />Edit class</button>
+                    {upgraded && <button aria-label={"Share " + row.name} onClick={() => share(row)}><Share2 aria-hidden="true" />Share</button>}
                     <button className="icon-button" aria-label={"Delete " + row.name} onClick={() => remove(row, "Delete this class? A class with attendance or shared work is kept.")}><Trash2 aria-hidden="true" /></button>
                   </div>}
                 </>}
+                <Discussion topic="class" id={row.id} count={row.messages} />
               </Tilt>
             );
           })}
         </div>
-      )}
+      </>)}
     </Records>
+    </>
   );
 }

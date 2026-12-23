@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Check, CheckSquare, CircleDot, Code2, Copy, Eye, PenLine, Plus, TextCursorInput, Trash2, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BookmarkPlus, Check, CheckSquare, CircleDot, Code2, Copy, Eye, Library, PenLine, Plus, Sheet, TextCursorInput, Trash2, WandSparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, useData } from "./api";
 import { CodeEditor, Workbench } from "./Code";
 import { useFeatures } from "./features";
+import { BankPicker, GuideEditor, Importer } from "./QuestionTools";
+import type { GuidePart } from "./QuestionTools";
 import { languages, useLanguages, useRunner } from "./run";
 import type { CodeTest, Language } from "./run";
 import { Section, Switch } from "./ui";
@@ -54,10 +56,34 @@ type DraftQuestion = {
   language: Language | "";
   starter: string;
   tests: CodeTest[];
+  guide: GuidePart[];
 };
 const makeQuestion = (id: number, type: QuestionKind): DraftQuestion => ({
   id, type, questionText: "", points: 5, options: ["", "", "", ""], selected: [], exactAnswer: "", category: "",
-  difficulty: "foundation", scoring: "exact", penalty: 0, language: "python", starter: "", tests: [],
+  difficulty: "foundation", scoring: "exact", penalty: 0, language: "python", starter: "", tests: [], guide: [],
+});
+/** A stored question in the form the builder edits. */
+const editable = (q: any, id: number): DraftQuestion => ({
+  ...makeQuestion(id, q.type),
+  ...q,
+  id,
+  language: q.language ?? "",
+  selected: q.correctOptionIndexes ?? (q.correctOptionIndex === undefined ? [] : [q.correctOptionIndex]),
+});
+const marksByHand = (type: QuestionKind) => type === "written" || type === "coding";
+/** The form Iris stores, with only the fields this kind of question has. */
+const storable = (q: DraftQuestion) => ({
+  type: q.type,
+  questionText: q.questionText,
+  points: q.points,
+  category: q.category,
+  difficulty: q.difficulty,
+  penalty: marksByHand(q.type) ? 0 : q.penalty,
+  ...(q.type === "mcq" ? { options: q.options, correctOptionIndex: q.selected[0] } : {}),
+  ...(q.type === "multiple" ? { options: q.options, correctOptionIndexes: q.selected, scoring: q.scoring } : {}),
+  ...(q.type === "exact" ? { exactAnswer: q.exactAnswer } : {}),
+  ...(q.type === "coding" && q.language ? { language: q.language, starter: q.starter, tests: q.tests.map(({ input, output, hidden }) => ({ input, output, hidden: Boolean(hidden) })) } : {}),
+  ...(marksByHand(q.type) && q.guide.length ? { guide: q.guide.map(({ name, points }) => ({ name, points })) } : {}),
 });
 /** What still has to be filled in, or nothing when the question is ready. */
 function missing(q: DraftQuestion) {
@@ -65,6 +91,7 @@ function missing(q: DraftQuestion) {
   if (["mcq", "multiple"].includes(q.type) && q.options.some((option) => !option.trim())) return "the options";
   if (q.type === "multiple" ? q.selected.length < 2 : q.type === "mcq" && q.selected.length !== 1) return "the correct options";
   if (q.type === "exact" && !q.exactAnswer.trim()) return "the accepted answer";
+  if (marksByHand(q.type) && q.guide.length && (q.guide.some((part) => !part.name.trim()) || q.guide.reduce((sum, part) => sum + part.points, 0) !== q.points)) return `a marking guide that adds up to ${q.points}`;
   return "";
 }
 export function localDate(value?: string | number | null) {
@@ -176,19 +203,20 @@ export function Composer({ kind, close, id, initial, first }: {
   const exam = kind === "exam";
   const [questions, set] = useState<DraftQuestion[]>(() =>
     initial
-      ? initial.questions.map((q: any, i: number) => ({
-          ...makeQuestion(i, q.type),
-          ...q,
-          id: i,
-          language: q.language ?? "",
-          selected: q.correctOptionIndexes ?? (q.correctOptionIndex === undefined ? [] : [q.correctOptionIndex]),
-        }))
+      ? initial.questions.map(editable)
       : [makeQuestion(0, first ?? (exam ? "mcq" : "written"))],
   );
   const [nextId, setNextId] = useState(questions.length);
   const [busy, wait] = useState(false);
   const upgraded = useFeatures();
   const [removeCode, setRemoveCode] = useState(false);
+  const [practice, setPractice] = useState(Boolean(initial?.practice));
+  const [tool, openTool] = useState<"bank" | "import">();
+  const [kept, setKept] = useState<Record<number, string>>({});
+  const form = useRef<HTMLFormElement>(null);
+  // A new paper starts with one empty question, which the first added questions replace.
+  const standing = questions.length === 1 && !questions[0].questionText.trim() ? [] : questions;
+  const room = 50 - standing.length;
   const [error, fail] = useState("");
   const [preview, showPreview] = useState<number | null>(null);
   const patch = (key: number, changes: Partial<DraftQuestion>) => set((current) => current.map((q) => (q.id === key ? { ...q, ...changes } : q)));
@@ -202,6 +230,19 @@ export function Composer({ kind, close, id, initial, first }: {
     set([...questions.slice(0, after + 1), { ...question, id: nextId }, ...questions.slice(after + 1)]);
     setNextId(nextId + 1);
     setTimeout(() => jump("question-" + nextId));
+  }
+  function addAll(found: DraftQuestion[]) {
+    set([...standing, ...found.slice(0, room).map((q, n) => ({ ...q, id: nextId + n }))]);
+    setNextId(nextId + found.length);
+    openTool(undefined); fail("");
+    setTimeout(() => jump("question-" + nextId));
+  }
+  async function keep(q: DraftQuestion) {
+    const say = (text: string) => setKept((current) => ({ ...current, [q.id]: text }));
+    const gap = missing(q), subject = String(new FormData(form.current!).get("subject") ?? "").trim();
+    if (gap) return say(`Add ${gap} first.`);
+    if (!subject) return say(`Fill in the ${exam ? "subject" : "target role"} under Details first.`);
+    try { await api("question-bank", { subject, questions: [storable(q)] }); say("Saved to your bank."); } catch (problem) { say(problem.message); }
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -227,27 +268,17 @@ export function Composer({ kind, close, id, initial, first }: {
         passPercent: Number(f.get("pass")),
         shuffleQuestions: f.has("shuffle"),
         closesAt: instant(f.get("closes")),
+        practice,
         holdResults: f.has("hold"),
         trackFocus: f.has("focus"),
-        accessCode: removeCode ? "" : String(f.get("code") || "").trim() || null,
-        questions: questions.map((q) => ({
-          type: q.type,
-          questionText: q.questionText,
-          points: q.points,
-          category: q.category,
-          difficulty: q.difficulty,
-          penalty: ["written", "coding"].includes(q.type) ? 0 : q.penalty,
-          ...(q.type === "mcq" ? { options: q.options, correctOptionIndex: q.selected[0] } : {}),
-          ...(q.type === "multiple" ? { options: q.options, correctOptionIndexes: q.selected, scoring: q.scoring } : {}),
-          ...(q.type === "exact" ? { exactAnswer: q.exactAnswer } : {}),
-          ...(q.type === "coding" && q.language ? { language: q.language, starter: q.starter, tests: q.tests.map(({ input, output, hidden }) => ({ input, output, hidden: Boolean(hidden) })) } : {}),
-        })),
+        accessCode: removeCode || practice ? "" : String(f.get("code") || "").trim() || null,
+        questions: questions.map(storable),
       }, id ? "PUT" : "POST");
       close();
     } catch (problem) { fail(problem.message); } finally { wait(false); }
   }
   return (
-    <form className="composer exam-composer" onSubmit={save}>
+    <form className="composer exam-composer" ref={form} onSubmit={save}>
       <div className="row composer-head">
         <button type="button" onClick={() => { if (confirm("Discard unsaved changes?")) close(); }}><ArrowLeft aria-hidden="true" />Cancel</button>
         <h2>{id ? "Edit" : "New"} {kind}</h2>
@@ -286,11 +317,12 @@ export function Composer({ kind, close, id, initial, first }: {
         </Section>
         {upgraded ? (
           <Section id="part-rules" title={exam ? "Exam conditions" : "Conditions"} about="Optional rules. Students are told about each one before they start.">
-            <label>Access code (optional)<input name="code" autoComplete="off" spellCheck={false} maxLength={40} disabled={removeCode} placeholder={initial?.hasAccessCode ? "Leave empty to keep the current code" : ""} /><small>Students type this to start. Read it out when everyone is ready.</small></label>
-            {initial?.hasAccessCode && <Switch title="Remove the access code" checked={removeCode} onChange={(event) => setRemoveCode(event.target.checked)} />}
+            {exam && <Switch title="Make this a practice test" checked={practice} onChange={(event) => setPractice(event.target.checked)}>Students take it as often as they like, with no timer, and see the right answers at once. It never counts towards a grade.</Switch>}
+            {!practice && <label>Access code (optional)<input name="code" autoComplete="off" spellCheck={false} maxLength={40} disabled={removeCode} placeholder={initial?.hasAccessCode ? "Leave empty to keep the current code" : ""} /><small>Students type this to start. Read it out when everyone is ready.</small></label>}
+            {!practice && initial?.hasAccessCode && <Switch title="Remove the access code" checked={removeCode} onChange={(event) => setRemoveCode(event.target.checked)} />}
             <Switch name="shuffle" title="Shuffle question order" defaultChecked={initial?.shuffleQuestions}>Each student gets the questions in a different order.</Switch>
-            <Switch name="hold" title="Hide scores until I release them" defaultChecked={initial?.holdResults}>Nobody sees a score until you have marked everyone.</Switch>
-            <Switch name="focus" title="Record when students leave the page" defaultChecked={initial?.trackFocus}>You see how often and for how long. It never changes a score.</Switch>
+            {!practice && <Switch name="hold" title="Hide scores until I release them" defaultChecked={initial?.holdResults}>Nobody sees a score until you have marked everyone.</Switch>}
+            {!practice && <Switch name="focus" title="Record when students leave the page" defaultChecked={initial?.trackFocus}>You see how often and for how long. It never changes a score.</Switch>}
           </Section>
         ) : <input type="checkbox" name="shuffle" hidden defaultChecked={initial?.shuffleQuestions} />}
         {questions.map((q, i) => (
@@ -318,7 +350,12 @@ export function Composer({ kind, close, id, initial, first }: {
               {["mcq", "multiple", "exact"].includes(q.type) && <label>Wrong-answer penalty<input type="number" min="0" max={q.points} required value={q.penalty} onChange={(e) => patch(q.id, { penalty: Number(e.target.value) })} /></label>}
             </div>
             {q.type === "multiple" && <label>Scoring<select value={q.scoring} onChange={(e) => patch(q.id, { scoring: e.target.value })}><option value="exact">All correct options required</option><option value="partial">Partial credit for correct selections only</option></select></label>}
-            <div><button type="button" aria-expanded={preview === q.id} onClick={() => showPreview(preview === q.id ? null : q.id)}><Eye aria-hidden="true" />Student preview</button></div>
+            {upgraded && marksByHand(q.type) && <GuideEditor parts={q.guide} points={q.points} change={(guide) => patch(q.id, { guide })} />}
+            <div className="tools">
+              <button type="button" aria-expanded={preview === q.id} onClick={() => showPreview(preview === q.id ? null : q.id)}><Eye aria-hidden="true" />Student preview</button>
+              {upgraded && <button type="button" onClick={() => void keep(q)}><BookmarkPlus aria-hidden="true" />Save to my bank</button>}
+              {kept[q.id] && <small role="status">{kept[q.id]}</small>}
+            </div>
             {preview === q.id && (
               <div className="question-preview" aria-label="Student preview">
                 <strong>{q.questionText || "Your prompt will appear here"}</strong>
@@ -334,7 +371,13 @@ export function Composer({ kind, close, id, initial, first }: {
           <div className="tools">
             {quick.map(({ type, name, Icon }) => <button type="button" key={type} disabled={questions.length >= 50} onClick={() => add(makeQuestion(0, type))}><Icon aria-hidden="true" />{name}</button>)}
           </div>
+          {upgraded && <div className="tools">
+            <button type="button" disabled={!room} onClick={() => openTool("bank")}><Library aria-hidden="true" />From my question bank</button>
+            <button type="button" disabled={!room} onClick={() => openTool("import")}><Sheet aria-hidden="true" />Import from a spreadsheet</button>
+          </div>}
         </div>
+        {tool === "bank" && <BankPicker room={room} add={(found) => addAll(found.map((q) => editable(q, 0)))} close={() => openTool(undefined)} />}
+        {tool === "import" && <Importer room={room} add={(found) => addAll(found.map((q) => ({ ...makeQuestion(0, q.type), ...q })))} close={() => openTool(undefined)} />}
         {error && <div role="alert">{error}</div>}
         <div className="row composer-footer">
           <button type="button" disabled={questions.length >= 50} onClick={() => add(makeQuestion(0, questions.at(-1)!.type))}><Plus aria-hidden="true" />Add question</button>

@@ -25,9 +25,13 @@ After the database migration and deployment are complete, visit `https://<your-I
 
 The setup form is disabled when the secret is absent or shorter than 32 characters, and the page says so. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
 
+## When a teacher leaves
+
+Under **Accounts**, choose **Hand over work** beside the teacher and type a colleague's email. Exams, interviews, classes, notices, resources and assignments move to the colleague, who can then mark and change them. This also works after the account is suspended. The teacher's private question bank is not moved.
+
 ## The campus tools and the database
 
-Notifications, the notebook, exam conditions, assignment grades, signed-in devices and password links need seven extra tables. Iris adds them by itself the first time a new version starts. It only adds tables, never changes or deletes existing ones, and starting again is safe.
+Everything beyond the basic exams, classes and files needs extra tables. Iris adds them by itself the first time a new version starts. It only adds tables, never changes or deletes existing ones, and starting again is safe.
 
 If the application's database account is not allowed to create tables, Iris keeps working without these tools and the administrator's Overview shows **Update database**. Run `npm run migrate` in backend with an identity that can create tables.
 

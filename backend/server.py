@@ -13,15 +13,20 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 import administration
 import assessments
 import auth
+import bank
 import campus
+import classroom
 import compiler
 import features
 import google_login
+import gradebook
 import interviews
 import mail
 import notebook
 import notifications
 import photos
+import push
+import reminders
 from auth import Account
 from db import DB, Database, DatabaseUnavailable, check, engine, migrate
 from normalization import VERSION
@@ -36,6 +41,13 @@ def sweep(cleanup):
     return assessments.expire()
 
 
+def remind():
+    with engine.begin() as conn:
+        db = Database(conn)
+        reminders.run(db)
+    push.deliver(db.notified)
+
+
 def catch_up():
     """A serverless instance has no worker, so it does the pending work once as it starts."""
     sweep(True)
@@ -43,6 +55,7 @@ def catch_up():
         current = features.ready(Database(conn))
     if not current:
         features.upgrade()
+    remind()
 
 
 async def maintenance():
@@ -52,6 +65,7 @@ async def maintenance():
         cycle += 1
         try:
             await asyncio.to_thread(sweep, cycle % 240 == 0)
+            await asyncio.to_thread(remind)
         except Exception as exc:  # noqa: BLE001 - keep expiry worker alive
             logger.error("Assessment cleanup failed: %s", type(exc).__name__)
 
@@ -92,9 +106,13 @@ for routes in (
     notifications.router,
     notebook.router,
     assessments.router,
+    bank.router,
     # Before campus, whose delete route matches any two-part address.
     interviews.router,
     photos.router,
+    push.router,
+    classroom.router,
+    gradebook.router,
     campus.router,
     administration.router,
     compiler.router,
@@ -141,7 +159,9 @@ def scheduled_maintenance(request: Request):
     supplied = request.headers.get("authorization", "")
     expected = f"Bearer {secret}"
     check(secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")), 401, "Unauthorized")
-    return {"processed": sweep(True)}
+    processed = sweep(True)
+    remind()
+    return {"processed": processed}
 
 
 @app.get("/api/health")

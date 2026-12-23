@@ -6,8 +6,8 @@ import Scene from "./Scene";
 import { useFeatures } from "./features";
 import { Loading, Stat, until, useNow } from "./ui";
 
-type Exam = { id: string; title: string; kind: string; subject: string; durationMinutes: number; startTime?: string; finished?: number; deadline?: number; closesAt?: number | null; publicationState: string };
-type Result = { id: string; title: string; status: string; score: number | null; maximum: number };
+type Exam = { id: string; title: string; kind: string; subject: string; durationMinutes: number; startTime?: string; finished?: number; deadline?: number; closesAt?: number | null; publicationState: string; practice?: number };
+type Result = { id: string; title: string; status: string; score: number | null; maximum: number; replaced?: boolean };
 type Agenda = { id: string; title: string; deadline?: string; date?: string };
 
 function greeting() {
@@ -25,9 +25,10 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
   const attendance = useData<{ present: number; late: number; excused: number; total: number }[]>(teacher ? "" : "attendance/summary");
   const interviews = useData<{ id: string; title: string; startsAt: string; state: string }[]>(useFeatures() ? "live" : "");
   const list = exams.data ?? [];
-  const finished = results.data ?? [];
+  // An attempt that was taken again no longer counts.
+  const finished = (results.data ?? []).filter((r) => !r.replaced);
   const live = list
-    .filter((e) => !e.finished && e.publicationState === "published" && !(e.closesAt && e.closesAt <= now))
+    .filter((e) => !e.finished && !e.practice && e.publicationState === "published" && !(e.closesAt && e.closesAt <= now))
     .sort((a, b) => (a.deadline ? 0 : 1) - (b.deadline ? 0 : 1) || (Date.parse(a.startTime ?? "") || 0) - (Date.parse(b.startTime ?? "") || 0));
   const open = live.filter((e) => !e.startTime || Date.parse(e.startTime) <= now);
   const agenda = [

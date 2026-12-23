@@ -1,6 +1,7 @@
 import { ArrowLeft, Download } from "lucide-react";
 import { download, useData } from "./api";
 import { Bars, Columns } from "./charts";
+import { Similar } from "./ExamTools";
 import { Empty, Loading, Stat } from "./ui";
 
 type Report = {
@@ -50,6 +51,7 @@ export default function Analytics({ id, back }: { id: string; back: () => void }
               data={data.questions.map((q, i) => ({ name: i + 1 + ". " + q.question, value: q.averagePercent, detail: `${q.answered} answered, ${q.marked} marked, ${q.points} points` }))}
             />
           </section>
+          {data.questions.some((q) => q.type === "coding") && <Similar id={id} />}
         </>}
       </>}
     </div>

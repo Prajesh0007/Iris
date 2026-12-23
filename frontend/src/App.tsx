@@ -11,6 +11,7 @@ import Dashboard from "./Dashboard";
 import InitialAdminSetup from "./InitialAdminSetup";
 import NotificationCentre, { NotificationBell, useInbox } from "./Notifications";
 import { address, groups, pageFromAddress, pages, primary, type Page } from "./pages";
+import { turnOffAlerts } from "./PhoneAlerts";
 import { Avatar, PhotoProvider } from "./photos";
 import Scene from "./Scene";
 import { Aperture, Loading, Modal, PasswordField } from "./ui";
@@ -368,6 +369,8 @@ export default function App() {
       />)
     );
   const signOut = async () => {
+    // Before the session ends, because removing this device needs it.
+    await turnOffAlerts().catch(() => {});
     await api("auth/logout", {});
     window.dispatchEvent(new Event("signed-out"));
     notifyTabs();

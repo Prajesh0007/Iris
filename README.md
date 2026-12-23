@@ -55,6 +55,12 @@ Teachers can also set exam conditions. All of them are optional.
 | Hide scores | Students see "Awaiting release" until the teacher releases the results. |
 | Record leaving the page | Iris counts how often the exam page is hidden and for how long. Students are told before they start. It cannot see what was opened instead, so treat it as a prompt for a conversation and not as proof. |
 
+A **practice test** has no timer and no limit on tries. Students see the right answers at once, and nothing counts towards a grade. Written and code answers are left for the student to check.
+
+**Extra time and second attempts** under Manage changes one paper for one student: more minutes, also while they are working, a later time to start, or another attempt. The first result stays readable, but only the new one counts.
+
+Questions can be saved to a private **question bank**, copied from a spreadsheet, and given a **marking guide** whose parts add up to the marks. **Programs that look alike** under Scores and questions compares the structure of code answers, so renamed variables do not hide a match. It points out pairs and never changes a mark.
+
 **Scores and questions** under Manage shows the spread of scores and the average for each question. Results and attendance download as CSV.
 
 ## Classroom tools
@@ -65,9 +71,16 @@ Teachers can also set exam conditions. All of them are optional.
 - **Calendar** combines events, assignment deadlines and exam openings in one month view.
 - **Notebook** is private to each person. Notes can be revised as cards that turn over.
 - **Notifications** tell students about new work, grades, released results and absences, and teachers about submissions. Open pages check for new ones every 45 seconds.
+- **Classes** can have a join code for students, and can be shared with other teachers. Colleagues who share a class can change its work and mark each other's exams set for it.
+- **Timetable** shows each week by class, period and room.
+- **Leave** is asked for on the Attendance page and covers all of a student's classes on those days. Any teacher of one of them can answer. Approval turns absences into excused sessions, before and after.
+- **Questions and answers** sit beside each assignment, resource and class.
+- **Grades** is a table of every mark in a class for teachers, and a report card for each semester for students. The final grade weighs exams, assignments and attendance. Work set for all students is not part of one class's grade.
+- **Reminders** arrive in the 24 hours before an assignment is due or an exam opens. Iris looks for them once an hour while anyone has it open, so a day when nobody opens Iris has none.
+- **Alerts** on a phone or computer are turned on under Account and work while Iris is closed. They carry no text: the browser asks Iris what is new. The signing key is made by Iris and kept in its database.
 - **Account** changes the password, lists signed-in devices, signs them out and sets the light or dark theme.
 
-Every teacher sees all classes and can take attendance. Only the teacher who created a class, notice, resource, assignment or event can change or delete it, and only they grade its work. Suspending that teacher opens their items to the others.
+Every teacher sees all classes and can take attendance. Only the teacher who created a class, notice, resource, assignment or event can change or delete it, and only they grade its work. Suspending that teacher opens their items to the others, and an administrator can hand all their work to a colleague.
 
 These tools use tables that are added separately. See "Turning on the campus tools" in [ADMINISTRATION.md](ADMINISTRATION.md). Until then Iris keeps working and hides them.
 

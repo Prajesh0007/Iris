@@ -42,12 +42,14 @@ def send(db, users, kind, title, body="", link=""):
         VALUES(%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))""",
         [(uid(), user, kind, title[:255], body[:500], link) for user in users],
     )
+    db.notified.update(users)
 
 
 def send_grouped(db, user, group, kind, describe, link=""):
     """Collapse repeated events into one unread notification with a running count."""
     if not user or not features.ready(db):
         return
+    db.notified.add(user)
     # Serialize on the recipient so concurrent events update one row.
     db.one("SELECT id FROM users WHERE id=%s FOR UPDATE", user)
     current = db.one(
@@ -80,6 +82,10 @@ def send_grouped(db, user, group, kind, describe, link=""):
 def inbox(user: Account, db: DB):
     if not features.ready(db):
         return {"available": False, "unread": 0, "items": []}
+    # Imported here because reminders depends on this module.
+    import reminders
+
+    reminders.run(db)
     items = db.all(
         """SELECT id,kind,title,body,link,created_at createdAt,read_at IS NOT NULL isRead
         FROM notifications WHERE user_id=%s ORDER BY created_at DESC,id LIMIT 50""",

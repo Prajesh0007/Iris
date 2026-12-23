@@ -223,6 +223,31 @@ def change_account(key: str, data: AccountChange, user: Admin, db: DB):
     audit(db, user, target["email"], action)
 
 
+class Handover(Model):
+    email: Email
+
+
+@router.post("/admin/accounts/{key}/handover", status_code=201)
+def hand_over(key: str, data: Handover, user: Admin, db: DB):
+    """Give a teacher's papers, classes and shared work to a colleague, for example when they leave."""
+    features.require(db)
+    source = db.one("SELECT id,name,email FROM users WHERE id=%s AND role<>'admin' FOR UPDATE", key)
+    check(source, 404, "Account not found.")
+    target = db.one("SELECT id,name,email FROM users WHERE email=%s AND role='teacher' AND approved AND NOT suspended FOR UPDATE", data.email)
+    check(target and target["id"] != key, 400, "Choose another approved teacher.")
+    papers = db.run("UPDATE exams SET owner_id=%s WHERE owner_id=%s", target["id"], key).rowcount
+    papers += db.run("UPDATE live_interviews SET owner_id=%s WHERE owner_id=%s", target["id"], key).rowcount
+    items = db.run("UPDATE record_owners SET owner_id=%s WHERE owner_id=%s", target["id"], key).rowcount
+    # The new teacher may already share one of these classes.
+    db.run("INSERT IGNORE INTO class_teachers(class_id,user_id) SELECT class_id,%s FROM class_teachers WHERE user_id=%s", target["id"], key)
+    db.run("DELETE FROM class_teachers WHERE user_id=%s", key)
+    check(papers + items, 409, f"{source['name']} has nothing to hand over.")
+    send(db, [target["id"]], "account", f"You now look after {source['name']}'s work",
+         f"{papers} exams and interviews, and {items} classes, notices, resources, assignments or events.", "Exams")
+    audit(db, user, source["email"], "work_handed_over")
+    return {"papers": papers, "items": items}
+
+
 @router.post("/admin/accounts/{key}/reset", status_code=201)
 def issue_reset(key: str, user: Admin, db: DB):
     """Create a private, single-use password link. The token is returned once."""

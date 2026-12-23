@@ -23,7 +23,7 @@ Set `IRIS_ADMIN_SETUP_KEY` as a Production Secret environment variable in Vercel
 
 After the database migration and deployment are complete, visit `https://<your-Iris-domain>/admin/setup`. Enter the key, your name, your verified institutional email and a new password. This creates the first administrator account. The setup endpoint closes permanently when an administrator exists, including across concurrent deployment instances. Visit `https://<your-Iris-domain>/admin` to sign in. Remove the setup secret from the Vercel project and redeploy after setup. [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
 
-The setup form is disabled when the secret is absent. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
+The setup form is disabled when the secret is absent or shorter than 32 characters, and the page says so. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
 
 ## The campus tools and the database
 

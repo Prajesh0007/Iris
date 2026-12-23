@@ -19,6 +19,8 @@ test("Teacher invitation, administrator approval, role isolation and session rev
     });
   }
 
+  const setup = async () => (await (await request("auth/admin-setup")).json()).state;
+  assert.equal(await setup(), "unconfigured", "a missing key must not look like finished setup");
   const signup = await request("auth/register", { name: "Operator", email: adminEmail, password, role: "student" });
   assert.equal(signup.status, 201);
   const studentCookie = signup.headers.get("set-cookie").split(";")[0];
@@ -27,6 +29,11 @@ test("Teacher invitation, administrator approval, role isolation and session rev
   assert.equal((await request("auth/me", undefined, studentCookie)).status, 401);
   const adminLogin = await request("auth/login", { email: adminEmail, password, role: "admin" });
   assert.equal(adminLogin.status, 200);
+  assert.equal(await setup(), "complete");
+  const elsewhere = await request("auth/login", { email: adminEmail, password, role: "student" });
+  assert.equal(elsewhere.status, 403);
+  assert.match((await elsewhere.json()).error, /Sign in at \/admin/);
+  assert.equal((await request("auth/login", { email: adminEmail, password: "wrong password 1", role: "student" })).status, 401);
   const adminCookie = adminLogin.headers.get("set-cookie").split(";")[0];
   assert.equal((await request("exams", undefined, adminCookie)).status, 403);
   assert.equal((await request("admin/accounts", undefined, adminCookie)).status, 200);
@@ -57,6 +64,11 @@ test("Teacher invitation, administrator approval, role isolation and session rev
   const teacherCookie = login.headers.get("set-cookie").split(";")[0];
   assert.equal((await request("exams", undefined, teacherCookie)).status, 200);
   assert.equal((await request("admin/accounts", undefined, teacherCookie)).status, 403);
+  // Choosing the wrong tab still signs a teacher in, with a teacher's access and nothing more.
+  const wrongTab = await request("auth/login", { ...credentials, role: "student" });
+  assert.equal(wrongTab.status, 200);
+  assert.equal((await wrongTab.json()).user.role, "teacher");
+  assert.equal((await request("auth/login", { ...credentials, role: "admin" })).status, 403);
   assert.equal((await request("admin/accounts/" + target.id, { action: "suspend" }, adminCookie)).status, 204);
   assert.equal((await request("auth/me", undefined, teacherCookie)).status, 401);
   assert.equal((await request("auth/login", credentials)).status, 403);

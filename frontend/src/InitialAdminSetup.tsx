@@ -5,14 +5,14 @@ import { Aperture, PasswordField } from "./ui";
 import "./administration.css";
 
 export default function InitialAdminSetup() {
-  const [available, setAvailable] = useState<boolean>();
+  const [state, setState] = useState<"open" | "unconfigured" | "complete">();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
 
   useEffect(() => {
-    api<{ available: boolean }>("auth/admin-setup").then(
-      (result) => setAvailable(result.available),
+    api("auth/admin-setup").then(
+      (result) => setState(result.state),
       (problem) => setError(problem.message),
     );
   }, []);
@@ -24,7 +24,7 @@ export default function InitialAdminSetup() {
     try {
       await api("auth/admin-setup", Object.fromEntries(new FormData(event.currentTarget)));
       setCreated(true);
-      setAvailable(false);
+      setState("complete");
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Setup could not be completed.");
     } finally {
@@ -38,8 +38,12 @@ export default function InitialAdminSetup() {
       <h1>Set up Iris administration</h1>
       {error && <p role="alert" className="admin-message">{error}</p>}
       {created ? <p role="status">Administrator account created. Sign in to continue.</p>
-        : available === false ? <p>Initial setup is closed. Sign in with your administrator account.</p>
-        : available === undefined ? <p role="status">Checking setup…</p>
+        : state === "complete" ? <p>An administrator already exists. Sign in with that account.</p>
+        : state === "unconfigured" ? <>
+          <p>Iris has no administrator yet, and the setup key is missing or too short.</p>
+          <p>In your deployment settings, set <strong>IRIS_ADMIN_SETUP_KEY</strong> to at least 32 random characters, redeploy, then reload this page.</p>
+        </>
+        : state === undefined ? !error && <p role="status">Checking setup…</p>
         : <form className="stack" onSubmit={submit}>
           <p>Use the setup key stored in your deployment settings to create the first administrator.</p>
           <label>Full name<input name="name" autoComplete="name" required maxLength={200} /></label>

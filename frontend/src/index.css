@@ -1,91 +1,94 @@
 @import "@fontsource-variable/atkinson-hyperlegible-next/index.css";
 @import "@fontsource-variable/atkinson-hyperlegible-mono/index.css";
 
-/* Greys do the work. One iris blue marks links, selection, focus and data.
+/* White, pale sky and one iris blue. Text is a soft navy, never black.
    Amber and red only ever mean caution and trouble. */
 :root {
   color-scheme: light;
-  --ground: #f3f3f7;
+  --ground: #f8faff;
   --surface: #ffffff;
-  --raised: #ededf3;
-  --ink: #15151c;
-  --muted: #595966;
-  --edge: #dedee7;
-  --hero: #e8e8ef;
-  --action: #3a3df0;
-  --action-strong: #2b2dc9;
+  --raised: #eff3fc;
+  --ink: #1f2a48;
+  --muted: #56617e;
+  --edge: #e2e8f5;
+  --hero: #dfe8ff;
+  --sky: #d3dfff;
+  --action: #4466f2;
+  --action-strong: #3453d8;
   --on-action: #ffffff;
-  --accent: #3a3df0;
-  --accent-ink: #3033cf;
-  --accent-wash: #ececff;
+  --accent: #5577f8;
+  --accent-ink: #2f4ecb;
+  --accent-wash: #e9eeff;
   --caution: #d99a1b;
   --caution-ink: #6b4c05;
-  --caution-wash: #fbf2dc;
-  --alarm: #cc4b41;
-  --danger-ink: #a62b24;
-  --danger-wash: #fbe9e7;
-  --quiet: #82828f;
-  --rim: #15151c;
-  --lift: 0 0 0 1px rgb(24 25 32 / 0.05), 0 8px 24px -18px rgb(24 25 32 / 0.3);
-  --lift-high: 0 0 0 1px rgb(24 25 32 / 0.06), 0 28px 60px -26px rgb(24 25 32 / 0.4);
+  --caution-wash: #fdf4df;
+  --alarm: #d8574d;
+  --danger-ink: #a83029;
+  --danger-wash: #fdecea;
+  --quiet: #7d89a6;
+  --rim: #ffffff;
+  --lift: 0 0 0 1px rgb(68 90 160 / 0.07), 0 12px 32px -22px rgb(52 78 160 / 0.32);
+  --lift-high: 0 0 0 1px rgb(68 90 160 / 0.08), 0 30px 64px -30px rgb(52 78 160 / 0.42);
   /* Drawn for low-vision readers: I, l, 1, O and 0 never look alike. */
-  font: 450 16px/1.55 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  font: 430 16px/1.6 "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
   color: var(--ink);
   background: var(--ground);
   accent-color: var(--accent);
   scrollbar-gutter: stable;
 }
+/* Iris is light unless someone asks for dark, or asks it to match their device. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ground: #101015;
-  --surface: #191920;
-  --raised: #24242e;
-  --ink: #f0f0f5;
-  --muted: #a9a9b9;
-  --edge: #34343f;
-  --hero: #15151b;
-  --action: #5a5ef7;
-  --action-strong: #4b4fe6;
+  --ground: #131929;
+  --surface: #1b2235;
+  --raised: #262f46;
+  --ink: #eef2fc;
+  --muted: #aab5cf;
+  --edge: #303a54;
+  --hero: #182036;
+  --sky: #24325a;
+  --action: #4a6bf0;
+  --action-strong: #3d5ce0;
   --on-action: #ffffff;
-  --accent: #7479ff;
+  --accent: #809cff;
   --caution: #c18a1c;
-  --accent-ink: #b4b7ff;
-  --accent-wash: #26264a;
+  --accent-ink: #b5c6ff;
+  --accent-wash: #26345f;
   --caution-ink: #f0cd7a;
   --caution-wash: #3a301a;
   --danger-ink: #ffb0a8;
   --danger-wash: #45211f;
-  --quiet: #7c7c8c;
-  --rim: #4b4b59;
-  --lift: 0 0 0 1px rgb(255 255 255 / 0.05), 0 10px 24px -18px #000;
-  --lift-high: 0 0 0 1px rgb(255 255 255 / 0.08), 0 28px 60px -24px #000;
+  --quiet: #7a86a4;
+  --rim: #1b2235;
+  --lift: 0 0 0 1px rgb(255 255 255 / 0.05), 0 12px 28px -20px rgb(0 0 0 / .8);
+  --lift-high: 0 0 0 1px rgb(255 255 255 / 0.08), 0 30px 60px -26px rgb(0 0 0 / .9);
 }
-/* The same dark tokens for people who follow their device and have not chosen a theme. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root[data-theme="system"] {
     color-scheme: dark;
-    --ground: #101015;
-    --surface: #191920;
-    --raised: #24242e;
-    --ink: #f0f0f5;
-    --muted: #a9a9b9;
-    --edge: #34343f;
-    --hero: #15151b;
-    --action: #5a5ef7;
-    --action-strong: #4b4fe6;
+    --ground: #131929;
+    --surface: #1b2235;
+    --raised: #262f46;
+    --ink: #eef2fc;
+    --muted: #aab5cf;
+    --edge: #303a54;
+    --hero: #182036;
+    --sky: #24325a;
+    --action: #4a6bf0;
+    --action-strong: #3d5ce0;
     --on-action: #ffffff;
-    --accent: #7479ff;
+    --accent: #809cff;
     --caution: #c18a1c;
-    --accent-ink: #b4b7ff;
-    --accent-wash: #26264a;
+    --accent-ink: #b5c6ff;
+    --accent-wash: #26345f;
     --caution-ink: #f0cd7a;
     --caution-wash: #3a301a;
     --danger-ink: #ffb0a8;
     --danger-wash: #45211f;
-    --quiet: #7c7c8c;
-    --rim: #4b4b59;
-    --lift: 0 0 0 1px rgb(255 255 255 / 0.05), 0 10px 24px -18px #000;
-    --lift-high: 0 0 0 1px rgb(255 255 255 / 0.08), 0 28px 60px -24px #000;
+    --quiet: #7a86a4;
+    --rim: #1b2235;
+    --lift: 0 0 0 1px rgb(255 255 255 / 0.05), 0 12px 28px -20px rgb(0 0 0 / .8);
+    --lift-high: 0 0 0 1px rgb(255 255 255 / 0.08), 0 30px 60px -26px rgb(0 0 0 / .9);
   }
 }
 
@@ -95,8 +98,8 @@ body { overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
 ul, ol { padding: 0; list-style: none; }
 fieldset { padding: 0; border: 0; }
 legend { padding: 0; margin-bottom: 8px; font-weight: 640; }
-h1, h2, h3 { line-height: 1.18; font-weight: 660; letter-spacing: -0.025em; text-wrap: balance; }
-h1 { font-size: clamp(32px, 3.6vw, 44px); letter-spacing: -0.04em; }
+h1, h2, h3 { line-height: 1.2; font-weight: 560; letter-spacing: -0.02em; text-wrap: balance; }
+h1 { font-size: clamp(32px, 3.6vw, 44px); font-weight: 500; letter-spacing: -0.035em; }
 h2 { font-size: 21px; }
 h3 { font-size: 18px; }
 p, small, dt { color: var(--muted); }
@@ -112,17 +115,17 @@ button svg, a svg, h2 svg, .search svg, .plain-list svg, .stat svg, .timing svg,
 .skip-link:focus { transform: none; }
 
 /* Controls */
-a, .link { color: var(--accent-ink); font-weight: 640; text-underline-offset: 3px; }
+a, .link { color: var(--accent-ink); font-weight: 600; text-underline-offset: 3px; }
 a { display: inline-flex; align-items: center; gap: 8px; }
-button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 9px 19px; border: 1px solid var(--edge); border-radius: 99px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; font-weight: 620; line-height: 1.25; text-decoration: none; cursor: pointer; transition: background .16s, border-color .16s, box-shadow .16s, scale .12s; }
-button:hover, .button:hover { border-color: var(--quiet); }
+button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; padding: 9px 19px; border: 1px solid var(--edge); border-radius: 99px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; font-weight: 580; line-height: 1.25; text-decoration: none; cursor: pointer; transition: background .16s, border-color .16s, box-shadow .16s, scale .12s; }
+button:hover, .button:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--edge)); background: color-mix(in srgb, var(--accent-wash) 45%, var(--surface)); }
 button:active:not(:disabled), .button:active { scale: .97; }
 button:disabled { opacity: .5; cursor: default; }
 button > svg:last-child:not(:first-child), .button > svg:last-child:not(:first-child) { transition: translate .2s cubic-bezier(.2, .8, .3, 1); }
 button:hover:not(:disabled) > svg:last-child:not(:first-child) { translate: 3px 0; }
-button.primary { background: var(--action); border-color: transparent; color: var(--on-action); box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(0 0 0 / .18), 0 10px 20px -12px var(--action); }
-button.primary:hover:not(:disabled) { background: var(--action-strong); box-shadow: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(0 0 0 / .18), 0 14px 26px -12px var(--action); }
-button.primary:active:not(:disabled) { box-shadow: inset 0 2px 5px rgb(0 0 0 / .3); }
+button.primary { background: var(--action); border-color: transparent; color: var(--on-action); box-shadow: 0 12px 24px -14px var(--action); }
+button.primary:hover:not(:disabled) { background: var(--action-strong); border-color: transparent; box-shadow: 0 16px 28px -14px var(--action); }
+button.primary:active:not(:disabled) { box-shadow: inset 0 2px 5px rgb(20 36 110 / .3); }
 button.danger { color: var(--danger-ink); }
 button.danger:hover { background: var(--danger-wash); border-color: transparent; }
 button.link { min-height: 32px; padding: 4px 2px; border: 0; border-radius: 6px; background: none; color: var(--accent-ink); text-decoration: underline; text-decoration-color: transparent; }
@@ -223,7 +226,7 @@ summary::before { content: ""; width: 7px; height: 7px; margin: 0 2px; border: s
 
 /* Aperture */
 .aperture-rim { fill: var(--rim); }
-.aperture-blade { fill: color-mix(in srgb, var(--accent) 70%, #fff); stroke: var(--rim); stroke-width: 1.6; stroke-linejoin: round; }
+.aperture-blade { fill: color-mix(in srgb, var(--accent) 52%, #fff); stroke: var(--rim); stroke-width: 1.6; stroke-linejoin: round; }
 .aperture-blade.alternate { fill: var(--accent); }
 .aperture-pulse { animation: turn 1.6s cubic-bezier(.6, 0, .3, 1) infinite; }
 @keyframes turn { to { transform: rotate(360deg); } }
@@ -241,7 +244,7 @@ summary::before { content: ""; width: 7px; height: 7px; margin: 0 2px; border: s
 /* Modal */
 .modal { width: min(660px, calc(100vw - 28px)); max-height: min(86dvh, 900px); padding: 0; border: 0; border-radius: 26px; background: var(--surface); color: var(--ink); box-shadow: var(--lift-high); overflow: auto; overscroll-behavior: contain; }
 .modal > section { padding: 28px; }
-.modal::backdrop { background: rgb(20 21 25 / .5); }
+.modal::backdrop { background: rgb(110 132 196 / .3); backdrop-filter: blur(3px); }
 .modal h2 { font-size: 23px; }
 .rules { display: grid; gap: 8px; padding-left: 20px; list-style: disc; color: var(--muted); }
 
@@ -250,7 +253,7 @@ summary::before { content: ""; width: 7px; height: 7px; margin: 0 2px; border: s
 .stack > .stats { margin-bottom: 0; }
 .stat { display: grid; align-content: start; gap: 3px; padding: 18px 21px; background: var(--surface); }
 .stat > span { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
-.stat strong { font-size: 30px; line-height: 1.2; letter-spacing: -0.035em; }
+.stat strong { font-size: 30px; font-weight: 520; line-height: 1.2; letter-spacing: -0.03em; }
 .stat svg { color: var(--quiet); }
 .chart { display: grid; gap: 18px; }
 .chart figcaption { display: grid; gap: 3px; }
@@ -270,7 +273,7 @@ summary::before { content: ""; width: 7px; height: 7px; margin: 0 2px; border: s
 .reference { position: absolute; z-index: 2; top: -6px; bottom: 0; border-left: 1.5px dashed var(--muted); }
 .reference span { position: absolute; bottom: 100%; left: 0; transform: translateX(-50%); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .reference span.before { transform: translateX(-85%); }
-.chart-tip { position: absolute; z-index: 5; bottom: calc(100% - 34px); padding: 6px 11px; border-radius: 8px; background: var(--ink); color: var(--ground); font-size: 14px; white-space: nowrap; pointer-events: none; }
+.chart-tip { position: absolute; z-index: 5; bottom: calc(100% - 34px); padding: 6px 11px; border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: var(--lift-high); font-size: 14px; white-space: nowrap; pointer-events: none; }
 .trend .chart-tip { transform: translate(-50%, calc(-100% + 20px)); bottom: auto; top: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .trend svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }

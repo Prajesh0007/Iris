@@ -16,7 +16,7 @@ function answers(ink: Ink, w: number, h: number) {
   [0, 1, 2, 3].forEach((n) => {
     const y = 176 + n * 92, chosen = n === 1;
     ink.lineWidth = 7;
-    ink.strokeStyle = chosen ? colours.accent : "#a3a3b3";
+    ink.strokeStyle = chosen ? colours.accent : "#a9b5d0";
     ink.beginPath();
     ink.arc(68, y, 19, 0, 7);
     ink.stroke();
@@ -51,7 +51,7 @@ export function sheet(kit: Kit, parent: THREE.Object3D, kind: "answers" | "essay
 
 export function clipboard(kit: Kit, parent: THREE.Object3D, kind: "answers" | "essay" = "answers") {
   const group = new THREE.Group();
-  kit.block(group, 1.74, 2.26, .09, 0, 0, -.07, kit.graphite, .045);
+  kit.block(group, 1.74, 2.26, .09, 0, 0, -.07, kit.haze, .045);
   const under = sheet(kit, group, "essay", .05);
   under.position.set(.03, -.075, -.012);
   under.rotation.z = -.022;
@@ -84,8 +84,8 @@ export function clock(kit: Kit, parent: THREE.Object3D, size = 1) {
     }
   });
   kit.mesh(group, new THREE.CircleGeometry(.535, 64), face, 0, 0, .064);
-  kit.rod(group, [0, -.05, .092], [0, .33, .092], .021, kit.graphite);
-  kit.rod(group, [0, 0, .112], [.21, -.12, .112], .026, kit.graphite);
+  kit.rod(group, [0, -.05, .092], [0, .33, .092], .021, kit.navy);
+  kit.rod(group, [0, 0, .112], [.21, -.12, .112], .026, kit.navy);
   const cap = kit.mesh(group, new THREE.CylinderGeometry(.05, .05, .05, 24), kit.accent, 0, 0, .11);
   cap.rotation.x = Math.PI / 2;
   const dome = kit.mesh(group, new THREE.SphereGeometry(1.2, 40, 12, 0, Math.PI * 2, 0, .46), kit.glass, 0, 0, -.94);
@@ -153,7 +153,7 @@ export function bubble(kit: Kit, parent: THREE.Object3D, mat: THREE.Material, ma
 
 export function person(kit: Kit, parent: THREE.Object3D, mat: THREE.Material, size = 1) {
   const group = new THREE.Group();
-  kit.turned(group, [[0, 0], [.46, 0], [.48, .03], [.48, .07], [.45, .10], [0, .10]], kit.graphite, 48);
+  kit.turned(group, [[0, 0], [.46, 0], [.48, .03], [.48, .07], [.45, .10], [0, .10]], kit.porcelain, 48);
   kit.rounded(group, [[.42, .10], [.43, .32], [.40, .62], [.28, .84], [.12, .94], [0, .96]], mat);
   kit.mesh(group, new THREE.SphereGeometry(.255, 36, 28), mat, 0, 1.18, 0);
   group.scale.setScalar(size);
@@ -177,16 +177,16 @@ export function calendar(kit: Kit, parent: THREE.Object3D) {
   const face = kit.printed(640, 520, (ink, w, h) => {
     ink.fillStyle = colours.paper;
     ink.fillRect(0, 0, w, h);
-    ink.fillStyle = colours.ink;
+    ink.fillStyle = colours.accent;
     ink.fillRect(0, 0, w, 112);
     bar(ink, "#ffffff", 44, 48, 210, 22);
-    for (let day = 0; day < 28; day++) bar(ink, day % 7 > 4 ? "#dcdce5" : colours.line, 48 + (day % 7) * 81, 162 + Math.floor(day / 7) * 88, 56, 56);
+    for (let day = 0; day < 28; day++) bar(ink, day % 7 > 4 ? "#e6ebf6" : colours.line, 48 + (day % 7) * 81, 162 + Math.floor(day / 7) * 88, 56, 56);
   });
-  const page = kit.mesh(group, new THREE.BoxGeometry(2.3, 1.87, .10), [kit.white, kit.white, kit.graphite, kit.white, face, kit.white], 0, .02, 0);
+  const page = kit.mesh(group, new THREE.BoxGeometry(2.3, 1.87, .10), [kit.white, kit.white, kit.accent, kit.white, face, kit.white], 0, .02, 0);
   page.rotation.x = -.16;
   const today = kit.block(page, .24, .24, .10, -1.15 + (48 + 28 + 3 * 81) / 640 * 2.3, .935 - (162 + 28 + 88) / 520 * 1.87, .07, kit.accent, .06);
   today.rotation.z = .02;
-  const stand = kit.block(group, 2.3, 1.85, .07, 0, -.02, -.42, kit.graphite, .03);
+  const stand = kit.block(group, 2.3, 1.85, .07, 0, -.02, -.42, kit.haze, .03);
   stand.rotation.x = .24;
   for (const x of [-.8, -.4, 0, .4, .8]) {
     const loop = kit.mesh(group, new THREE.TorusGeometry(.13, .024, 10, 30), kit.steel, x, .97, -.17);
@@ -212,7 +212,7 @@ export function notebook(kit: Kit, parent: THREE.Object3D) {
     for (let n = 0; n < 6; n++) {
       const z = -.66 + n * .25, long = n === 0 ? .62 : n % 2 ? 1.12 : .98;
       const line = new THREE.QuadraticBezierCurve3(new THREE.Vector3(.24, .228, z), new THREE.Vector3(.56, .248, z), new THREE.Vector3(long, .165 + (1.12 - long) * .16, z));
-      kit.mesh(half, new THREE.TubeGeometry(line, 12, n === 0 ? .02 : .011, 6), n === 0 ? kit.graphite : kit.mist).castShadow = false;
+      kit.mesh(half, new THREE.TubeGeometry(line, 12, n === 0 ? .02 : .011, 6), n === 0 ? kit.navy : kit.haze).castShadow = false;
     }
     group.add(half);
   }
@@ -223,8 +223,8 @@ export function notebook(kit: Kit, parent: THREE.Object3D) {
 export function pen(kit: Kit, parent: THREE.Object3D) {
   const group = new THREE.Group();
   kit.turned(group, [[0, -.80], [.012, -.79], [.035, -.66], [.075, -.50], [.085, -.44]], kit.steel, 28);
-  kit.turned(group, [[.085, -.44], [.095, -.40], [.095, .62], [.08, .68], [0, .68]], kit.graphite, 28);
-  kit.turned(group, [[.095, .22], [.108, .23], [.108, .29], [.095, .30]], kit.accent, 28);
+  kit.turned(group, [[.085, -.44], [.095, -.40], [.095, .62], [.08, .68], [0, .68]], kit.accent, 28);
+  kit.turned(group, [[.095, .22], [.108, .23], [.108, .29], [.095, .30]], kit.white, 28);
   kit.rod(group, [.12, .30, 0], [.12, .60, 0], .016, kit.steel);
   parent.add(group);
   return group;
@@ -242,7 +242,7 @@ export function shield(kit: Kit, parent: THREE.Object3D) {
     return shape;
   };
   const cut = (s: number, depth: number, mat: THREE.Material, z: number) => kit.mesh(group, new THREE.ExtrudeGeometry(outline(s), { depth, bevelEnabled: true, bevelSize: .05, bevelThickness: .05, bevelSegments: 6, curveSegments: 28 }), mat, 0, 0, z);
-  cut(1, .16, kit.graphite, -.16);
+  cut(1, .16, kit.haze, -.16);
   cut(.84, .05, kit.accent, .05);
   kit.rod(group, [-.34, -.02, .19], [-.09, -.29, .19], .075, kit.white);
   kit.rod(group, [-.09, -.29, .19], [.38, .28, .19], .075, kit.white);
@@ -255,7 +255,7 @@ export function scores(kit: Kit, parent: THREE.Object3D, values: number[]) {
   const full = 2.3, step = .64, start = -(values.length - 1) * step / 2;
   values.forEach((value, n) => {
     const height = Math.max(.08, full * Math.min(100, value) / 100), x = start + n * step;
-    kit.block(parent, .38, height, .38, x, height / 2, 0, n === values.length - 1 ? kit.accent : kit.mist, .06);
+    kit.block(parent, .38, height, .38, x, height / 2, 0, n === values.length - 1 ? kit.accent : kit.haze, .06);
     kit.block(parent, .47, full + .06, .47, x, full / 2 + .02, 0, kit.glass, .09);
   });
 }

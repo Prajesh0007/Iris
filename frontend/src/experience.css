@@ -1,11 +1,11 @@
 /* Landing: the cover looks through the lens, the sign-in stays plain. */
-.brand { display: flex; align-items: center; gap: 11px; font-size: 25px; font-weight: 700; letter-spacing: -0.04em; }
+.brand { display: flex; align-items: center; gap: 11px; font-size: 25px; font-weight: 600; letter-spacing: -0.04em; }
 .access { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(400px, 1fr); }
-.cover { position: relative; min-height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: clamp(24px, 3.2vw, 46px); background: var(--hero); overflow: hidden; }
+.cover { position: relative; min-height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: clamp(24px, 3.2vw, 46px); background: linear-gradient(var(--hero) 45%, var(--ground)); overflow: hidden; }
 .cover .brand { position: relative; z-index: 2; }
 .cover-scene { position: absolute; inset: 0 0 clamp(170px, 23vh, 230px); }
 .hero-copy { position: relative; z-index: 2; grid-row: 3; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px 32px; }
-.hero-title { grid-column: 1 / -1; font-size: clamp(38px, 4.5vw, 74px); font-weight: 700; line-height: 1.02; letter-spacing: -0.055em; }
+.hero-title { grid-column: 1 / -1; font-size: clamp(38px, 4.5vw, 74px); font-weight: 480; line-height: 1.04; letter-spacing: -0.045em; }
 .hero-title p { max-width: none; color: inherit; }
 .hero-copy > p { max-width: 46ch; font-size: 17px; }
 .guide-link { white-space: nowrap; }
@@ -13,24 +13,24 @@
 .login > * { width: 100%; max-width: 410px; margin-inline: auto; }
 .login .brand { display: none; }
 .switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 99px; background: var(--raised); }
-.switch::before { content: ""; position: absolute; inset: 4px 50% 4px 4px; border-radius: 99px; background: var(--surface); box-shadow: var(--lift), 0 1px 3px rgb(0 0 0 / .1); transition: translate .28s cubic-bezier(.3, 1.2, .4, 1); }
+.switch::before { content: ""; position: absolute; inset: 4px 50% 4px 4px; border-radius: 99px; background: var(--surface); box-shadow: var(--lift), 0 1px 3px rgb(52 78 160 / .14); transition: translate .28s cubic-bezier(.3, 1.2, .4, 1); }
 .switch:has(button:last-child[aria-pressed="true"])::before { translate: 100% 0; }
 .switch button { position: relative; border: 0; background: none; color: var(--muted); text-transform: capitalize; }
 .switch button[aria-pressed="true"] { color: var(--ink); }
 .forgot p { margin-top: 8px; font-size: 14px; }
 .workspace-guide { grid-column: 1 / -1; background: var(--ground); }
 .guide-heading { max-width: 1240px; margin: auto; padding: clamp(110px, 22vh, 220px) 28px 0; }
-.guide-heading h2, .guide-end h2 { font-size: clamp(38px, 6.4vw, 96px); font-weight: 700; line-height: 1.02; letter-spacing: -0.055em; max-width: 13ch; }
+.guide-heading h2, .guide-end h2 { font-size: clamp(38px, 6.4vw, 96px); font-weight: 460; line-height: 1.04; letter-spacing: -0.045em; max-width: 13ch; }
 .scroll-story { position: relative; display: grid; grid-template-columns: 1.15fr 1fr; gap: 0 clamp(20px, 4vw, 64px); max-width: 1240px; margin: auto; padding: 0 28px; }
 .story-stage { position: sticky; top: 0; height: 100dvh; }
 .story-chapter { min-height: 100dvh; display: grid; align-content: center; gap: 16px; }
-.story-chapter h3 { font-size: clamp(30px, 3.6vw, 52px); line-height: 1.06; letter-spacing: -0.045em; }
+.story-chapter h3 { font-size: clamp(30px, 3.6vw, 52px); font-weight: 500; line-height: 1.1; letter-spacing: -0.035em; }
 .story-chapter p { font-size: 19px; max-width: 42ch; }
 .story-label { display: flex; align-items: center; gap: 9px; color: var(--accent-ink); font-weight: 640; }
 .guide-end { position: relative; z-index: 2; pointer-events: none; }
-.guide-close { pointer-events: auto; display: grid; place-content: center; justify-items: center; gap: 34px; min-height: 100dvh; padding: 40px 28px; background: #3a3df0; color: #fff; text-align: center; }
-.guide-close .button { min-height: 58px; padding: 15px 34px; border: 0; background: #fff; color: #15151c; font-size: 18px; }
-.guide-close a:focus-visible { outline-color: #fff; }
+.guide-close { pointer-events: auto; display: grid; place-content: center; justify-items: center; gap: 34px; min-height: 100dvh; padding: 40px 28px; background: var(--sky); text-align: center; }
+.guide-close .button { min-height: 58px; padding: 15px 34px; border: 0; background: var(--action); color: var(--on-action); font-size: 18px; box-shadow: 0 18px 32px -18px var(--action); }
+.guide-close .button:hover { background: var(--action-strong); }
 .iris-scene { position: relative; width: 100%; height: 100%; }
 .iris-scene canvas { position: absolute; inset: 0; display: block; }
 .solo-page { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
@@ -46,7 +46,7 @@ aside nav { flex: 1; display: grid; align-content: start; gap: 15px; overflow-y:
 .nav-title { padding: 0 11px 3px; color: var(--muted); font-size: 14px; }
 aside nav button { justify-content: flex-start; gap: 12px; min-height: 40px; padding: 7px 12px; border: 0; border-radius: 12px; background: none; font-weight: 520; color: var(--muted); }
 aside nav button:hover { color: var(--ink); }
-aside nav button[aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 660; }
+aside nav button[aria-current="page"] { background: var(--accent-wash); color: var(--accent-ink); font-weight: 600; }
 aside nav button[aria-current="page"] svg { color: var(--accent-ink); }
 aside nav .nav-more { display: none; }
 .account { display: flex; gap: 6px; padding-top: 12px; border-top: 1px solid var(--edge); }
@@ -108,7 +108,7 @@ aside nav .nav-more { display: none; }
 /* Notifications */
 .bell { position: relative; }
 .bell .icon-button { position: relative; }
-.bell .icon-button b { position: absolute; top: -6px; right: -6px; min-width: 21px; padding: 0 5px; border-radius: 99px; background: #3a3df0; color: #fff; font-size: 12px; line-height: 21px; }
+.bell .icon-button b { position: absolute; top: -6px; right: -6px; min-width: 21px; padding: 0 5px; border-radius: 99px; background: var(--action); color: var(--on-action); font-size: 12px; line-height: 21px; }
 .bell-panel { position: absolute; right: 0; top: calc(100% + 10px); width: min(390px, calc(100vw - 32px)); max-height: 72dvh; overflow: auto; display: grid; gap: 12px; padding: 18px; border-radius: 16px; background: var(--surface); box-shadow: var(--lift-high); border: 1px solid var(--edge); transform-origin: 100% 0; animation: unfold .22s cubic-bezier(.2, .8, .3, 1); }
 @keyframes unfold { from { opacity: 0; transform: perspective(900px) rotateX(-14deg) scale(.97); } }
 .notification-list { display: grid; gap: 2px; }
@@ -125,10 +125,10 @@ aside nav .nav-more { display: none; }
 
 /* Overview */
 .dashboard { display: grid; gap: 20px; }
-.welcome { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 370px); align-items: center; border-radius: 28px; background: var(--surface); box-shadow: var(--lift); overflow: hidden; }
+.welcome { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 370px); align-items: center; border-radius: 28px; background: linear-gradient(100deg, var(--surface) 40%, var(--hero)); box-shadow: var(--lift); overflow: hidden; }
 .welcome > div { display: grid; justify-items: start; gap: 12px; padding: clamp(24px, 3.6vw, 46px); }
 .welcome p { font-size: 16px; }
-.welcome h2 { font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -0.045em; }
+.welcome h2 { font-size: clamp(28px, 3.4vw, 44px); font-weight: 500; letter-spacing: -0.035em; }
 .welcome button.primary { margin-top: 8px; }
 .welcome-object { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 290px; }
 .welcome figcaption { padding: 0 18px 16px 0; font-size: 14px; color: var(--muted); text-align: center; }
@@ -208,10 +208,10 @@ progress::-moz-progress-bar { background: var(--accent); }
 
 /* Notebook: plain paper follows the theme. Tinted paper keeps its colour, so the ink on it does too. */
 .note, .swatch, .study-card { --paper: var(--surface); --paper-ink: var(--ink); }
-.note-mist { --paper: #e8e8ef; --paper-ink: #15151c; }
-.note-stone { --paper: #cfcfda; --paper-ink: #15151c; }
-.note-iris { --paper: #dcddff; --paper-ink: #1f2178; }
-.note-graphite { --paper: #2c2c36; --paper-ink: #f3f3f5; }
+.note-mist { --paper: #edf0f6; --paper-ink: #1f2a48; }
+.note-stone { --paper: #d9dfea; --paper-ink: #1f2a48; }
+.note-iris { --paper: #e2e9ff; --paper-ink: #22337d; }
+.note-sky { --paper: #c3d2ff; --paper-ink: #1c2b6e; }
 .tilt.note { background: var(--paper); color: var(--paper-ink); min-height: 200px; }
 .note :is(p, small) { color: color-mix(in srgb, var(--paper-ink) 84%, var(--paper)); }
 .note button { background: color-mix(in srgb, var(--paper-ink) 8%, transparent); border-color: transparent; color: var(--paper-ink); }

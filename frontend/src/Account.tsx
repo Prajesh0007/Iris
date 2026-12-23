@@ -5,7 +5,7 @@ import GoogleLogin from "./GoogleLogin";
 import { Aperture, Loading, PasswordField, useTheme, type Theme } from "./ui";
 
 type Device = { id: string; device: string; createdAt: string | null; current: boolean };
-const themes: [Theme, string, typeof Sun][] = [["system", "Match device", Monitor], ["light", "Light", Sun], ["dark", "Dark", Moon]];
+const themes: [Theme, string, typeof Sun][] = [["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "Match device", Monitor]];
 
 function ChangePassword({ changed }: { changed: () => void }) {
   const [message, say] = useState("");

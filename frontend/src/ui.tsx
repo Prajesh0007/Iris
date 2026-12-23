@@ -153,14 +153,15 @@ export type Theme = "system" | "light" | "dark";
 export function storedTheme(): Theme {
   try {
     const value = localStorage.getItem("iris-theme");
-    return value === "light" || value === "dark" ? value : "system";
+    return value === "system" || value === "dark" ? value : "light";
   } catch {
-    return "system";
+    return "light";
   }
 }
 export function applyTheme(theme: Theme) {
-  if (theme === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  // Phones colour the bar above the page to match it.
+  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content = getComputedStyle(document.documentElement).getPropertyValue("--ground");
 }
 export function useTheme() {
   const [theme, set] = useState<Theme>(storedTheme);
@@ -168,8 +169,7 @@ export function useTheme() {
     set(next);
     applyTheme(next);
     try {
-      if (next === "system") localStorage.removeItem("iris-theme");
-      else localStorage.setItem("iris-theme", next);
+      localStorage.setItem("iris-theme", next);
     } catch {
       // The choice still applies until this tab closes.
     }

@@ -36,9 +36,9 @@ export default function IrisScene({ section, values = [] }: { section: SceneKind
     scene.add(tilt);
     const studio = studioLight(renderer);
     scene.environment = studio.texture;
-    scene.environmentIntensity = .8;
+    scene.environmentIntensity = 1;
 
-    const key = new THREE.DirectionalLight(0xffffff, 2.1);
+    const key = new THREE.DirectionalLight(0xffffff, 2.5);
     key.position.set(-4, 6, 7);
     key.castShadow = true;
     key.shadow.mapSize.setScalar(large ? 1536 : 1024);
@@ -46,10 +46,10 @@ export default function IrisScene({ section, values = [] }: { section: SceneKind
     key.shadow.bias = -.0006;
     key.shadow.normalBias = .02;
     key.shadow.radius = 5;
-    const back = new THREE.DirectionalLight(0xdfe1ff, 1.3);
+    const back = new THREE.DirectionalLight(0xdfe8ff, 1.3);
     back.position.set(5, 3, -5);
     scene.add(key, back);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.ShadowMaterial({ opacity: .2 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.ShadowMaterial({ color: 0x2c4290, opacity: .2 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -1.645;
     ground.receiveShadow = true;

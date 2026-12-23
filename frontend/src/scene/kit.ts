@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 
 type Paint = (ink: CanvasRenderingContext2D, width: number, height: number) => void;
 
-export const colours = { accent: "#3a3df0", ink: "#23232c", line: "#c6c6d2", paper: "#fbfbfd" };
+export const colours = { accent: "#4466f2", ink: "#3a4a78", line: "#d2daeb", paper: "#ffffff" };
 
 /** A lathe only faces outwards when its outline runs anticlockwise, so either order is accepted. */
 function outward(points: number[][]) {
@@ -23,16 +23,17 @@ export function createKit() {
     materials.push(made);
     return made;
   };
-  // Neutrals do most of the work. The accent marks the part that matters.
-  const graphite = finish({ color: 0x24242d, roughness: .46, metalness: .55, clearcoat: .25, clearcoatRoughness: .5 });
-  const steel = finish({ color: 0xc4c6d2, roughness: .24, metalness: 1 });
-  const accent = finish({ color: 0x3a3df0, roughness: .34, metalness: .1, clearcoat: .8, clearcoatRoughness: .22 });
-  const blade = finish({ color: 0x4347ff, roughness: .36, metalness: .82, anisotropy: .55 });
-  const white = finish({ color: 0xf5f5fa, roughness: .5, clearcoat: .35, clearcoatRoughness: .4 });
-  const mist = finish({ color: 0xc3c4d1, roughness: .42, clearcoat: .4, clearcoatRoughness: .35 });
-  const slate = finish({ color: 0x6b6c7b, roughness: .42, clearcoat: .4, clearcoatRoughness: .35 });
-  const glass = finish({ color: 0xdfe1ff, roughness: .06, transparent: true, opacity: .2, depthWrite: false, clearcoat: 1 });
-  const mats = { graphite, steel, accent, blade, white, mist, slate, glass };
+  // Porcelain and pale blue do most of the work. The accent marks the part that matters.
+  const porcelain = finish({ color: 0xfbfcff, roughness: .36, clearcoat: .7, clearcoatRoughness: .25 });
+  const steel = finish({ color: 0xd3daea, roughness: .24, metalness: 1 });
+  const accent = finish({ color: 0x4466f2, roughness: .34, clearcoat: .8, clearcoatRoughness: .22 });
+  const blade = finish({ color: 0x7b97ff, roughness: .3, metalness: .6, anisotropy: .55 });
+  const white = finish({ color: 0xffffff, roughness: .5, clearcoat: .35, clearcoatRoughness: .4 });
+  const mist = finish({ color: 0xdae2f5, roughness: .42, clearcoat: .4, clearcoatRoughness: .35 });
+  const haze = finish({ color: 0xa9bdfb, roughness: .42, clearcoat: .4, clearcoatRoughness: .35 });
+  const navy = finish({ color: 0x35457a, roughness: .42, clearcoat: .4, clearcoatRoughness: .35 });
+  const glass = finish({ color: 0xdfe7ff, roughness: .06, transparent: true, opacity: .24, depthWrite: false, clearcoat: 1 });
+  const mats = { porcelain, steel, accent, blade, white, mist, haze, navy, glass };
 
   function mesh(parent: THREE.Object3D, geometry: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], x = 0, y = 0, z = 0) {
     const item = new THREE.Mesh(geometry, mat);
@@ -109,10 +110,10 @@ export function createKit() {
 }
 export type Kit = ReturnType<typeof createKit>;
 
-/** Softboxes in a dim room: long clean highlights on metal, even light on paper. */
+/** Softboxes in a pale blue room: clean highlights, and shadows that stay light. */
 export function studioLight(renderer: THREE.WebGLRenderer) {
   const room = new THREE.Scene();
-  room.background = new THREE.Color(0x6c6d78);
+  room.background = new THREE.Color(0xa3b0d0);
   const box = (w: number, h: number, x: number, y: number, z: number, strength: number, colour = 0xffffff) => {
     const panel = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(colour).multiplyScalar(strength), side: THREE.DoubleSide }));
     panel.position.set(x, y, z);
@@ -123,7 +124,7 @@ export function studioLight(renderer: THREE.WebGLRenderer) {
   box(1.6, 9, -8, 1, 3, 8);
   box(1.2, 8, 8, 2, 1, 5, 0xc9ccff);
   box(12, 2, 0, -1, 9, 1.6);
-  box(14, 14, 0, -8, 0, .12);
+  box(14, 14, 0, -8, 0, .5, 0xc4d2ff);
   const generator = new THREE.PMREMGenerator(renderer);
   const target = generator.fromScene(room, .025);
   generator.dispose();

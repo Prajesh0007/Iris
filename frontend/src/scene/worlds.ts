@@ -62,11 +62,11 @@ function journey(kit: Kit): World {
   const asked = bubble(kit, talk, kit.accent, kit.white);
   asked.position.set(-.30, .44, -.05);
   asked.rotation.set(0, .12, .06);
-  const said = bubble(kit, talk, kit.white, kit.graphite, true);
+  const said = bubble(kit, talk, kit.white, kit.navy, true);
   said.position.set(.36, -.50, .5);
   said.rotation.set(0, -.12, -.05);
   day.rotation.x = .3;
-  for (const [y, cover, turn, width] of [[-.92, kit.slate, .12, 2.0], [-.59, kit.mist, -.16, 1.84]] as const) {
+  for (const [y, cover, turn, width] of [[-.92, kit.haze, .12, 2.0], [-.59, kit.mist, -.16, 1.84]] as const) {
     const volume = book(kit, day, cover, width, y > -.8);
     volume.position.y = y;
     volume.rotation.y = turn;
@@ -104,8 +104,8 @@ function onStand(kit: Kit, object: THREE.Group): World {
   kit.turned(stand, [
     [1.42, -.02], [1.45, .03], [1.87, .03], [1.92, -.02], [1.92, -.09], [1.98, -.12], [1.98, -.43], [2.05, -.47], [2.05, -.57],
     [1.42, -.57], [1.42, -.22], [1.86, -.22], [1.86, -.02], [1.42, -.02],
-  ], kit.graphite);
-  kit.ridges(stand, 84, 1.99, .24, -.275, kit.graphite);
+  ], kit.porcelain);
+  kit.ridges(stand, 84, 1.99, .24, -.275, kit.porcelain);
   kit.turned(stand, [[2.05, -.49], [2.075, -.50], [2.075, -.54], [2.05, -.55]], kit.accent);
   kit.turned(stand, [[1.92, -.03], [1.945, -.035], [1.945, -.07], [1.92, -.075]], kit.steel);
   const table = new THREE.Group();
@@ -115,7 +115,7 @@ function onStand(kit: Kit, object: THREE.Group): World {
   table.scale.set(.86, .86, .42);
   stand.add(table);
   root.add(object);
-  const shut = shutter(kit, table, kit.slate);
+  const shut = shutter(kit, table, kit.haze);
   return {
     root,
     pose({ out, turn }) {
@@ -146,19 +146,19 @@ function pageObject(kit: Kit, kind: Page, values: number[]) {
     case "Interviews": {
       const asked = bubble(kit, object, kit.accent, kit.white);
       asked.position.set(-.42, 1.66, -.2);
-      const said = bubble(kit, object, kit.white, kit.graphite, true);
+      const said = bubble(kit, object, kit.white, kit.navy, true);
       said.position.set(.44, .92, .5);
       break;
     }
     case "Results": {
       const tops = [.95, 1.5, 2.1];
-      tops.forEach((height, n) => kit.block(object, .56, height, .56, -.82 + n * .82, height / 2, 0, [kit.slate, kit.mist, kit.accent][n], .09));
+      tops.forEach((height, n) => kit.block(object, .56, height, .56, -.82 + n * .82, height / 2, 0, [kit.mist, kit.haze, kit.accent][n], .09));
       tops.slice(1).forEach((height, n) => kit.rod(object, [-.82 + n * .82, tops[n] + .22, 0], [n * .82, height + .22, 0], .035, kit.steel));
       tops.forEach((height, n) => kit.mesh(object, new THREE.SphereGeometry(.09, 24, 18), kit.steel, -.82 + n * .82, height + .22, 0));
       break;
     }
     case "Library": {
-      ([[kit.slate, .10, 2.05], [kit.mist, -.14, 1.9], [kit.accent, .07, 1.75]] as const).forEach(([cover, turn, width], n) => {
+      ([[kit.haze, .10, 2.05], [kit.mist, -.14, 1.9], [kit.accent, .07, 1.75]] as const).forEach(([cover, turn, width], n) => {
         const volume = book(kit, object, cover, width, n === 1);
         volume.position.set(-.12, .17 + n * .325, 0);
         volume.rotation.y = turn;
@@ -203,7 +203,7 @@ function pageObject(kit: Kit, kind: Page, values: number[]) {
     default:
       if (values.length > 1) scores(kit, object, values);
       else {
-        const base = book(kit, object, kit.slate, 2.2, true);
+        const base = book(kit, object, kit.haze, 2.2, true);
         base.position.y = .17;
         base.rotation.y = -.1;
         const board = clipboard(kit, object);

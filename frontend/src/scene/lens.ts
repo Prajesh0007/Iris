@@ -72,7 +72,7 @@ function dial(ink: CanvasRenderingContext2D, size: number) {
     ink.save();
     ink.rotate(n * Math.PI / 50);
     const tens = n % 10 === 0;
-    ink.strokeStyle = ink.fillStyle = n ? tens ? "#f2f2f8" : "#9192a3" : "#8f93ff";
+    ink.strokeStyle = ink.fillStyle = n ? tens ? "#3a4a78" : "#97a4c4" : "#3453d8";
     ink.lineWidth = (tens ? .022 : .011) * scale;
     ink.beginPath();
     ink.moveTo(0, -1.985 * scale);
@@ -94,8 +94,8 @@ export function lens(kit: Kit) {
     [1.62, .13], [1.66, .30], [1.70, .335], [2.03, .335], [2.08, .285], [2.08, .17], [2.19, .13], [2.22, .09],
     [2.22, -.60], [2.18, -.65], [2.18, -.80], [2.27, -.84], [2.27, -1.02], [2.22, -1.07], [1.72, -1.07], [1.62, -.97],
     [1.62, -.18], [2.16, -.18], [2.16, .13], [1.62, .13],
-  ], kit.graphite, 144);
-  kit.ridges(barrel, 116, 2.235, .56, -.25, kit.graphite);
+  ], kit.porcelain, 144);
+  kit.ridges(barrel, 116, 2.235, .56, -.25, kit.porcelain);
   kit.turned(barrel, [[2.08, .27], [2.115, .255], [2.115, .20], [2.08, .185]], kit.steel, 144);
   kit.turned(barrel, [[2.18, -.69], [2.215, -.70], [2.215, -.75], [2.18, -.76]], kit.accent, 144);
   const face = kit.mesh(group, new THREE.RingGeometry(1.70, 2.03, 144), kit.printed(1400, 1400, dial, { transparent: true, roughness: .5 }), 0, 0, .338);

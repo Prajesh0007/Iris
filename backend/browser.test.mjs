@@ -343,11 +343,20 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.page.getByRole("heading", { name: "Notifications", exact: true }).first().waitFor();
   await student.fit();
 
+  // Iris is light even on a device set to dark, unless the person asks for dark or for a match.
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  await page.emulateMedia({ colorScheme: "dark" });
+  assert.equal(await scheme(), "light");
   await page.getByRole("button", { name: /^Account, / }).click();
+  assert.equal(await page.getByRole("radio", { name: "Light", exact: true }).isChecked(), true);
+  await page.getByRole("radio", { name: "Match device", exact: true }).check();
+  assert.equal(await scheme(), "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await scheme(), "light");
   await page.getByRole("radio", { name: "Dark", exact: true }).check();
   await page.reload();
   await page.getByRole("heading", { name: "Account", exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
+  assert.equal(await scheme(), "dark");
   await teacher.fit();
 
   // An administrator turns a forgotten password into a one-time link.

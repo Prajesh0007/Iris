@@ -5,7 +5,7 @@ import { api, useData, when } from "./api";
 import TiltedCard from "./vendor/react-bits/TiltedCard";
 import { Empty, Loading, Modal, Tilt } from "./ui";
 
-const colors = { plain: "Plain", mist: "Light grey", stone: "Grey", iris: "Blue", graphite: "Dark" } as const;
+const colors = { plain: "Plain", mist: "Light grey", stone: "Grey", iris: "Light blue", sky: "Blue" } as const;
 type Note = { id: string; title: string; body: string; color: keyof typeof colors; pinned: boolean; updatedAt: string };
 
 function Editor({ note, close, saved }: { note?: Note; close: () => void; saved: () => void }) {

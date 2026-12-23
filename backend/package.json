@@ -22,7 +22,8 @@
     "test:upgrade": "node --test campus-upgrade.test.mjs",
     "test:campus": "node --test campus-features.test.mjs",
     "test:email": "node --test email.test.mjs",
-    "test:studio": "node --test campus-studio.test.mjs"
+    "test:studio": "node --test campus-studio.test.mjs",
+    "test:classwork": "node --test campus-classwork.test.mjs"
   },
   "devDependencies": {
     "dotenv": "^17.2.3",

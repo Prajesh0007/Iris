@@ -1,7 +1,10 @@
+import re
 import time
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import combinations
 from json import dumps
+from random import shuffle
 from statistics import median
 from typing import Annotated, Literal
 
@@ -10,7 +13,7 @@ from fastapi import APIRouter
 from pydantic import AwareDatetime, Field, StrictInt, model_validator
 
 import features
-from auth import Student, Teacher, User, auth_limit
+from auth import Email, Student, Teacher, User, auth_limit
 from exports import csv_response
 from normalization import (
     class_target_refs,
@@ -21,7 +24,7 @@ from normalization import (
     replace_class_targets,
 )
 from db import DB, Database, Description, Model, Title, check, engine, iso, parse, uid
-from notifications import send, send_grouped, student_ids
+from notifications import ids_by_email, send, send_grouped, student_ids
 
 router = APIRouter()
 
@@ -34,6 +37,11 @@ class CodeTest(Model):
     input: str = Field(default="", max_length=4000)
     output: str = Field(max_length=4000)
     hidden: bool = False
+
+
+class GuidePart(Model):
+    name: Title
+    points: StrictInt = Field(ge=1, le=100)
 
 
 class Question(Model):
@@ -55,11 +63,15 @@ class Question(Model):
     language: Literal["python", "javascript", "java", "cpp", "c"] | None = None
     starter: str = Field(default="", max_length=12000)
     tests: list[CodeTest] = Field(default=[], max_length=20)
+    # What the marks are for, such as "Method 3, Answer 2".
+    guide: list[GuidePart] = Field(default=[], max_length=10)
 
     @model_validator(mode="after")
     def validate_options(self):
         if (self.type != "coding" or not self.language) and (self.language or self.starter or self.tests):
             raise ValueError("Only code questions with a language can have starter code or tests.")
+        if self.guide and (self.type not in ("written", "coding") or sum(part.points for part in self.guide) != self.points):
+            raise ValueError("A marking guide is for written and code questions, and its parts must add up to the question's points.")
         if not self.questionText.strip():
             raise ValueError("Provide a prompt")
         if (self.type == "exact") != (self.exactAnswer is not None):
@@ -118,6 +130,8 @@ class Exam(Model):
     closesAt: AwareDatetime | None = None
     holdResults: bool = False
     trackFocus: bool = False
+    # Taken as often as a student likes, marked at once, and never part of a grade.
+    practice: bool = False
     # None keeps the current code when editing. An empty string removes it.
     accessCode: str | None = Field(default=None, max_length=40)
 
@@ -125,6 +139,8 @@ class Exam(Model):
     def validate_window(self):
         if self.closesAt and self.startTime and self.closesAt <= self.startTime:
             raise ValueError("The closing time must be after the opening time.")
+        if self.practice and (self.kind != "exam" or self.holdResults or self.trackFocus or self.accessCode):
+            raise ValueError("A practice test can't have an access code, hidden scores or page tracking.")
         return self
 
 
@@ -146,10 +162,14 @@ def code_bytes(code):
 
 def save_policy(db, exam_id, data):
     code = data.accessCode.strip() if data.accessCode is not None else None
-    if data.closesAt or data.holdResults or data.trackFocus or code:
+    if data.closesAt or data.holdResults or data.trackFocus or data.practice or code:
         features.require(db)
     if not features.ready(db):
         return
+    if data.practice:
+        db.run("INSERT IGNORE INTO practice_papers(exam_id) VALUES(%s)", exam_id)
+    else:
+        db.run("DELETE FROM practice_papers WHERE exam_id=%s", exam_id)
     if data.closesAt and data.publicationState == "published":
         check(data.closesAt > datetime.now(UTC), 400, "Choose a closing time in the future.")
     current = read_policy(db, exam_id)["access_hash"]
@@ -172,10 +192,10 @@ def save_policy(db, exam_id, data):
 
 def announce(db, exam_id, data):
     page = "Exams" if data.kind == "exam" else "Interviews"
-    details = [data.subject, f"{data.durationMinutes} minutes"]
+    details = [data.subject, "practise as often as you like" if data.practice else f"{data.durationMinutes} minutes"]
     if data.startTime and data.startTime > datetime.now(UTC):
         details.append("scheduled")
-    send(db, student_ids(db, data.classId), "assessment", f"New {data.kind}: {data.title}", " · ".join(details), page)
+    send(db, student_ids(db, data.classId), "assessment", f"New {'practice test' if data.practice else data.kind}: {data.title}", " · ".join(details), page)
 
 
 def validate_class(db, class_id):
@@ -186,8 +206,8 @@ def validate_class(db, class_id):
 
 
 def save_questions(db, exam_id, questions):
-    rows, options, keys, correct, code = [], [], [], [], []
-    if any(question.language for question in questions):
+    rows, options, keys, correct, code, guides = [], [], [], [], [], []
+    if any(question.language or question.guide for question in questions):
         features.require(db)
     for position, question in enumerate(questions):
         key = uid()
@@ -208,6 +228,8 @@ def save_questions(db, exam_id, questions):
         options += [(key, index, label) for index, label in enumerate(question.options or [])]
         if question.language:
             code.append((key, question.language, question.starter, dumps([test.model_dump() for test in question.tests])))
+        if question.guide:
+            guides.append((key, dumps([part.model_dump() for part in question.guide])))
         if question.type in ("mcq", "multiple", "exact"):
             indexes = (
                 [question.correctOptionIndex]
@@ -228,6 +250,7 @@ def save_questions(db, exam_id, questions):
         ("INSERT INTO assessment_answer_keys(question_id,option_indexes,exact_text) VALUES(%s,%s,%s)", keys),
         ("INSERT INTO assessment_correct_options(question_id,position) VALUES(%s,%s)", correct),
         ("INSERT INTO question_code(question_id,language,starter,tests) VALUES(%s,%s,%s,%s)", code),
+        ("INSERT INTO question_guides(question_id,parts) VALUES(%s,%s)", guides),
     ):
         if values:
             db.conn.exec_driver_sql(sql, values)
@@ -267,7 +290,16 @@ def read_questions(db, exam):
             exam["id"],
         )
     } if any(row["type"] == "coding" for row in rows) and features.ready(db) else {}
+    guides = {
+        row["question_id"]: parse(row["parts"])
+        for row in db.all(
+            "SELECT g.question_id,g.parts FROM question_guides g JOIN assessment_questions q ON q.id=g.question_id WHERE q.exam_id=%s",
+            exam["id"],
+        )
+    } if any(row["type"] in ("written", "coding") for row in rows) and features.ready(db) else {}
     for row in rows:
+        if row["id"] in guides:
+            row["guide"] = guides[row["id"]]
         if row["id"] in code:
             extra = code[row["id"]]
             row.update(language=extra["language"], starter=extra["starter"], tests=parse(extra["tests"]))
@@ -320,11 +352,28 @@ def create(data: Exam, user: Teacher, db: DB):
     return {"id": key}
 
 
+def exam_scope(db, user):
+    """Papers this teacher may manage: their own, and those a colleague wrote for a class they share."""
+    if not features.ready(db):
+        return "e.owner_id=%s", (user["id"],)
+    return (
+        """(e.owner_id=%s OR EXISTS(SELECT 1 FROM exams_class_targets t
+        JOIN class_teachers mine ON mine.class_id=t.class_id AND mine.user_id=%s
+        JOIN class_teachers theirs ON theirs.class_id=t.class_id AND theirs.user_id=e.owner_id WHERE t.record_id=e.id))""",
+        (user["id"], user["id"]),
+    )
+
+
 def owned_exam(db, key, user, lock=False):
-    query = "SELECT * FROM exams WHERE id=%s AND owner_id=%s AND archived=0"
-    row = db.one(query + (" FOR UPDATE" if lock else ""), key, user["id"])
+    scope, params = exam_scope(db, user)
+    query = f"SELECT e.* FROM exams e WHERE e.id=%s AND {scope} AND e.archived=0"
+    row = db.one(query + (" FOR UPDATE" if lock else ""), key, *params)
     check(row, 404)
     return row
+
+
+def is_practice(db, key):
+    return bool(features.ready(db) and db.one("SELECT 1 FROM practice_papers WHERE exam_id=%s", key))
 
 
 def exam_detail(db, row):
@@ -334,6 +383,7 @@ def exam_detail(db, row):
         "holdResults": bool(policy["held"]),
         "released": bool(policy["released_at"]),
         "trackFocus": bool(policy["watch_focus"]),
+        "practice": is_practice(db, row["id"]),
         "hasAccessCode": bool(policy["access_hash"]),
         "title": row["title"],
         "subject": row["subject"],
@@ -400,26 +450,38 @@ def catalog(user: User, db: DB):
     expire_visible(db, user)
     teacher = user["role"] == "teacher"
     policies = features.ready(db)
-    extra = (
-        """p.closes_at closesAt,p.access_hash IS NOT NULL needsCode,COALESCE(p.watch_focus,0) trackFocus,
-        COALESCE(p.held AND p.released_at IS NULL,0) resultsHeld"""
-        if policies
-        else "NULL closesAt,0 needsCode,0 trackFocus,0 resultsHeld"
-    )
-    join = "LEFT JOIN exam_policies p ON p.exam_id=e.id" if policies else ""
+    extra, join, before = "NULL closesAt,0 needsCode,0 trackFocus,0 resultsHeld,0 practice,0 tries,NULL best,0 extraMinutes", "", ()
+    if policies:
+        # A student sees their own closing time when they were given longer.
+        extra = """CASE WHEN w.open_until>p.closes_at THEN w.open_until ELSE p.closes_at END closesAt,
+        p.access_hash IS NOT NULL needsCode,COALESCE(p.watch_focus,0) trackFocus,
+        COALESCE(p.held AND p.released_at IS NULL,0) resultsHeld,x.exam_id IS NOT NULL practice,
+        (SELECT COUNT(*) FROM practice_results r WHERE r.exam_id=e.id AND r.user_id=%s) tries,
+        (SELECT ROUND(MAX(r.score*100/r.maximum)) FROM practice_results r WHERE r.exam_id=e.id AND r.user_id=%s) best,
+        COALESCE(w.extra_minutes,0) extraMinutes"""
+        join = """LEFT JOIN exam_policies p ON p.exam_id=e.id LEFT JOIN practice_papers x ON x.exam_id=e.id
+        LEFT JOIN exam_allowances w ON w.exam_id=e.id AND w.user_id=%s"""
+        before = (user["id"],) * 2
+    teaching, params = exam_scope(db, user) if teacher else ("", (user["email"],))
     scope = (
-        "owner_id=%s"
+        teaching
         if teacher
         else """owner_id IS NOT NULL AND publication_state='published' AND (e.target_classes IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM exams_class_targets t WHERE t.record_id=e.id) OR EXISTS(
     SELECT 1 FROM exams_class_targets t JOIN class_members m ON m.class_id=t.class_id WHERE t.record_id=e.id AND m.email=%s)))"""
     )
-    return db.all(
-        f"""SELECT e.id,title,subject,description,kind,duration_minutes durationMinutes,start_time startTime,author,e.publication_state publicationState,COALESCE(JSON_LENGTH(questions),(SELECT COUNT(*) FROM assessment_questions q WHERE q.exam_id=e.id)) count,a.deadline,a.finished,{extra}
+    rows = db.all(
+        f"""SELECT e.id,title,subject,description,kind,e.owner_id=%s mine,duration_minutes durationMinutes,start_time startTime,author,e.publication_state publicationState,COALESCE(JSON_LENGTH(questions),(SELECT COUNT(*) FROM assessment_questions q WHERE q.exam_id=e.id)) count,a.deadline,a.finished,{extra}
     FROM exams e LEFT JOIN attempts a ON a.exam_id=e.id AND a.user_id=%s {join}
     WHERE (archived=0 OR a.finished=0) AND {scope} ORDER BY created_at DESC""",
         user["id"],
-        user["id"] if teacher else user["email"],
+        *before,
+        user["id"],
+        *before[:1],
+        *params,
     )
+    for row in rows:
+        row["best"] = None if row["best"] is None else int(row["best"])
+    return rows
 
 
 @router.get("/exams/{key}")
@@ -443,35 +505,21 @@ def progress(key: str, user: Teacher, db: DB):
     signals = features.ready(db)
     extra = "COALESCE(s.departures,0) departures,COALESCE(s.away_seconds,0) awaySeconds" if signals else "0 departures,0 awaySeconds"
     join = "LEFT JOIN attempt_signals s ON s.attempt_id=a.id" if signals else ""
+    scope, params = exam_scope(db, user)
     return db.all(
         f"""SELECT u.name,u.email,a.deadline,JSON_LENGTH(a.answers) saved,a.finished,{extra} FROM attempts a
     JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id {join}
-    WHERE e.owner_id=%s AND a.exam_id=%s ORDER BY a.finished,a.started""",
-        user["id"],
+    WHERE {scope} AND a.exam_id=%s ORDER BY a.finished,a.started""",
+        *params,
         key,
     )
 
 
-class Start(Model):
-    accessCode: str | None = Field(default=None, max_length=40)
-
-
-@router.post("/exams/{key}/start")
-def start(key: str, data: Start, user: Student, db: DB):
-    policy = read_policy(db, key)
-    resuming = db.one("SELECT id FROM attempts WHERE user_id=%s AND exam_id=%s", user["id"], key)
-    if policy["access_hash"] and not resuming:
-        # Verified before the exam row is locked so hashing never holds the lock.
-        auth_limit("access-code", user["id"] + key, 10)
-        check(
-            data.accessCode
-            and bcrypt.checkpw(code_bytes(data.accessCode), policy["access_hash"].encode()),
-            403,
-            "Enter the access code from your teacher.",
-        )
+def open_exam(db, key, user, lock=""):
+    """A published paper this student is allowed to open now."""
     exam = db.one(
-        """SELECT id,questions,duration_minutes,start_time,target_classes,shuffle_questions FROM exams WHERE id=%s AND owner_id IS NOT NULL AND publication_state='published'
-    AND (archived=0 OR EXISTS (SELECT 1 FROM attempts a WHERE a.exam_id=exams.id AND a.user_id=%s AND a.finished=0)) FOR UPDATE""",
+        """SELECT id,title,questions,duration_minutes,start_time,target_classes,shuffle_questions FROM exams WHERE id=%s AND owner_id IS NOT NULL AND publication_state='published'
+    AND (archived=0 OR EXISTS (SELECT 1 FROM attempts a WHERE a.exam_id=exams.id AND a.user_id=%s AND a.finished=0))""" + lock,
         key,
         user["id"],
     )
@@ -489,17 +537,127 @@ def start(key: str, data: Start, user: Student, db: DB):
         403,
         "This session has not opened yet.",
     )
+    return exam
+
+
+def read_allowance(db, exam_id, user_id):
+    row = features.ready(db) and db.one(
+        "SELECT extra_minutes,open_until FROM exam_allowances WHERE exam_id=%s AND user_id=%s", exam_id, user_id
+    )
+    return row or {"extra_minutes": 0, "open_until": None}
+
+
+def closing(policy, allowance):
+    """When this student can no longer start. None means it never closes."""
+    return policy["closes_at"] and max(policy["closes_at"], allowance["open_until"] or 0)
+
+
+def deadline_for(exam, policy, allowance, started):
+    extra = allowance["extra_minutes"] * 60000
+    deadline = started + exam["duration_minutes"] * 60000 + extra
+    # Extra time also runs past the closing time, or it would be worth nothing to most students.
+    closes = closing(policy, allowance)
+    return min(deadline, closes + extra) if closes else deadline
+
+
+class Allowance(Model):
+    email: Email
+    extraMinutes: StrictInt = Field(default=0, ge=0, le=360)
+    openUntil: AwareDatetime | None = None
+    retake: bool = False
+
+
+@router.get("/exams/{key}/allowances")
+def allowances(key: str, user: Teacher, db: DB):
+    features.require(db)
+    owned_exam(db, key, user)
+    return db.all(
+        """SELECT u.name,u.email,w.extra_minutes extraMinutes,w.open_until openUntil FROM exam_allowances w
+        JOIN users u ON u.id=w.user_id WHERE w.exam_id=%s ORDER BY u.name""", key,
+    )
+
+
+@router.post("/exams/{key}/allowances", status_code=204)
+def allow(key: str, data: Allowance, user: Teacher, db: DB):
+    """Give one student more time, a later closing time or another attempt."""
+    features.require(db)
+    exam = owned_exam(db, key, user, lock=True)
+    check(not is_practice(db, key), 409, "A practice test can already be taken as often as a student likes.")
+    student = ids_by_email(db, [data.email], "role='student' AND NOT suspended").get(data.email)
+    check(student, 400, "Choose a student who has an active Iris account.")
+    expire_visible(db, user, key)
+    policy = read_policy(db, key)
+    until = int(data.openUntil.timestamp() * 1000) if data.openUntil else None
+    check(until is None or until > now(), 400, "Choose a time in the future.")
+    allowance = {"extra_minutes": data.extraMinutes, "open_until": until}
+    attempt = db.one("SELECT id,started,deadline,finished FROM attempts WHERE exam_id=%s AND user_id=%s FOR UPDATE", key, student)
+    if data.retake:
+        check(attempt and attempt["finished"], 409, "This student has not submitted yet, so there is nothing to take again.")
+        db.run("INSERT INTO replaced_submissions(submission_id,replaced_at) VALUES(%s,UTC_TIMESTAMP())", attempt["id"])
+        # The first answers stay in Results. Without an account on it, the attempt no longer blocks a new one.
+        db.run("UPDATE attempts SET user_id=NULL WHERE id=%s", attempt["id"])
+        attempt = None
+    check(not attempt or not attempt["finished"], 409, "This student has already submitted. Let them take it again instead.")
+    if attempt:
+        # Time already given is never taken back during an attempt.
+        db.run(
+            "UPDATE attempts SET deadline=%s WHERE id=%s",
+            max(attempt["deadline"], deadline_for(exam, policy, allowance, attempt["started"])), attempt["id"],
+        )
+    else:
+        closes = closing(policy, allowance)
+        check(not closes or closes > now(), 400, "This assessment has closed. Choose until when the student can start.")
+    db.run(
+        """INSERT INTO exam_allowances(exam_id,user_id,extra_minutes,open_until) VALUES(%s,%s,%s,%s)
+        ON DUPLICATE KEY UPDATE extra_minutes=VALUES(extra_minutes),open_until=VALUES(open_until)""",
+        key, student, data.extraMinutes, until,
+    )
+    notes = [f"You have {data.extraMinutes} extra minutes."] if data.extraMinutes else []
+    if until and not attempt:
+        notes.append("Start before " + data.openUntil.astimezone(UTC).strftime("%d %b %Y, %H:%M UTC."))
+    send(db, [student], "assessment", ("You can take this again: " if data.retake else "Changed for you: ") + exam["title"],
+         " ".join(notes), "Exams" if exam["kind"] == "exam" else "Interviews")
+
+
+class Start(Model):
+    accessCode: str | None = Field(default=None, max_length=40)
+
+
+def for_student(q):
+    return {k: q[k] for k in ("id", "type", "questionText", "points", "options", "language", "starter") if k in q} | (
+        # Students see the sample tests and only how many others there are.
+        {
+            "tests": [test for test in q["tests"] if not test["hidden"]],
+            "hiddenTests": sum(test["hidden"] for test in q["tests"]),
+        } if q.get("language") else {}
+    )
+
+
+@router.post("/exams/{key}/start")
+def start(key: str, data: Start, user: Student, db: DB):
+    policy = read_policy(db, key)
+    resuming = db.one("SELECT id FROM attempts WHERE user_id=%s AND exam_id=%s", user["id"], key)
+    if policy["access_hash"] and not resuming:
+        # Verified before the exam row is locked so hashing never holds the lock.
+        auth_limit("access-code", user["id"] + key, 10)
+        check(
+            data.accessCode
+            and bcrypt.checkpw(code_bytes(data.accessCode), policy["access_hash"].encode()),
+            403,
+            "Enter the access code from your teacher.",
+        )
+    exam = open_exam(db, key, user, " FOR UPDATE")
+    check(not is_practice(db, key), 409, "This is a practice test. Refresh the page to take it.")
     started = now()
-    closes = policy["closes_at"]
-    check(resuming or not closes or started < closes, 403, "This assessment has closed.")
-    deadline = started + exam["duration_minutes"] * 60000
+    allowance = read_allowance(db, key, user["id"])
+    check(resuming or closing(policy, allowance) is None or started < closing(policy, allowance), 403, "This assessment has closed.")
     db.run(
         "INSERT INTO attempts(id,exam_id,user_id,started,deadline,answers) VALUES(%s,%s,%s,%s,%s,'{}') ON DUPLICATE KEY UPDATE id=id",
         uid(),
         key,
         user["id"],
         started,
-        min(deadline, closes) if closes else deadline,
+        deadline_for(exam, policy, allowance, started),
     )
     a = db.one(
         "SELECT * FROM attempts WHERE user_id=%s AND exam_id=%s FOR UPDATE",
@@ -512,15 +670,7 @@ def start(key: str, data: Start, user: Student, db: DB):
         409,
         "Attempt closed. Refresh results shortly.",
     )
-    questions = [
-        {k: q[k] for k in ("id", "type", "questionText", "points", "options", "language", "starter") if k in q}
-        # Students see the sample tests and only how many others there are.
-        | ({
-            "tests": [test for test in q["tests"] if not test["hidden"]],
-            "hiddenTests": sum(test["hidden"] for test in q["tests"]),
-        } if q.get("language") else {})
-        for q in read_questions(db, exam)
-    ]
+    questions = [for_student(q) for q in read_questions(db, exam)]
     if exam["shuffle_questions"]:
         questions.sort(key=lambda q: sha256((a["id"] + q["id"]).encode()).digest())
     return {
@@ -532,6 +682,13 @@ def start(key: str, data: Start, user: Student, db: DB):
         "revision": a["answer_revision"],
         "trackFocus": bool(policy["watch_focus"]),
     }
+
+
+@router.get("/attempts/{key}/time")
+def time_left(key: str, user: Student, db: DB):
+    """Asked when the timer runs out, in case the teacher has added time since."""
+    row = db.one("SELECT deadline FROM attempts WHERE id=%s AND user_id=%s AND finished=0", key, user["id"])
+    return {"remaining": max(0, row["deadline"] - now()) if row else 0}
 
 
 class Departure(Model):
@@ -564,45 +721,25 @@ def departure(key: str, data: Departure, user: Student, db: DB):
     )
 
 
-class Answers(Model):
-    answers: dict[
+AnswerMap = Annotated[
+    dict[
         str,
         Annotated[str, Field(max_length=12000)]
         | StrictInt
         | Annotated[list[StrictInt], Field(max_length=6)],
-    ] = Field(max_length=50)
+    ],
+    Field(max_length=50),
+]
+
+
+class Answers(Model):
+    answers: AnswerMap
     reviewFlags: list[str] | None = Field(default=None, max_length=50)
     revision: StrictInt | None = Field(default=None, ge=0)
 
 
-def write(
-    db, key, user=None, values=None, submit=True, review_flags=None, revision=None
-):
-    # Serialize autosave, manual submission and expiry for one attempt only.
-    a = db.one("SELECT * FROM attempts WHERE id=%s FOR UPDATE", key)
-    check(a and (not user or user["id"] == a["user_id"]), 404)
-    if a["finished"]:
-        return {"finished": True}
-    expired = now() >= a["deadline"]
-    check(user or expired, 409)
-    if not expired and revision is not None:
-        check(
-            revision == a["answer_revision"],
-            409,
-            "Your attempt has a newer saved version. Reload this page and resume to review your answers.",
-        )
-    saved = read_attempt_answers(db, a["id"]) if expired else values
-    exam = db.one("SELECT id,questions,title,kind,owner_id FROM exams WHERE id=%s", a["exam_id"])
-    questions = read_questions(db, exam)
-    question_ids = {q["id"] for q in questions}
-    check(saved.keys() <= question_ids)
-    if review_flags is not None and not expired:
-        check(set(review_flags) <= question_ids)
-        db.run(
-            "UPDATE attempts SET review_flags=%s WHERE id=%s",
-            dumps(sorted(set(review_flags))),
-            key,
-        )
+def validate_answers(questions, saved):
+    check(saved.keys() <= {q["id"] for q in questions})
     for q in questions:
         answer = saved.get(q["id"])
         if q["type"] == "multiple" and answer is not None:
@@ -618,17 +755,10 @@ def write(
                 if q["type"] == "mcq"
                 else isinstance(answer, str)
             )
-    replace_attempt_data(db, a, saved, review_flags if not expired else None)
-    finished = submit or expired
-    db.run(
-        "UPDATE attempts SET answers=%s,finished=%s,answer_revision=answer_revision+1 WHERE id=%s",
-        dumps(saved),
-        finished,
-        key,
-    )
-    if not finished:
-        return {"finished": False, "revision": a["answer_revision"] + 1}
-    candidate = db.one("SELECT name,email FROM users WHERE id=%s", a["user_id"])
+
+
+def grade(questions, saved):
+    """Mark every choice and short answer. Written and code answers wait for a teacher."""
     details = []
     for q in questions:
         answer = saved.get(q["id"])
@@ -664,8 +794,52 @@ def write(
                 "earned": earned,
                 "correct": correct,
                 **({"language": q["language"], "tests": q["tests"]} if q.get("language") else {}),
+                **({"guide": q["guide"]} if q.get("guide") else {}),
             }
         )
+    return details
+
+
+def write(
+    db, key, user=None, values=None, submit=True, review_flags=None, revision=None
+):
+    # Serialize autosave, manual submission and expiry for one attempt only.
+    a = db.one("SELECT * FROM attempts WHERE id=%s FOR UPDATE", key)
+    check(a and (not user or user["id"] == a["user_id"]), 404)
+    if a["finished"]:
+        return {"finished": True}
+    expired = now() >= a["deadline"]
+    check(user or expired, 409)
+    if not expired and revision is not None:
+        check(
+            revision == a["answer_revision"],
+            409,
+            "Your attempt has a newer saved version. Reload this page and resume to review your answers.",
+        )
+    saved = read_attempt_answers(db, a["id"]) if expired else values
+    exam = db.one("SELECT id,questions,title,kind,owner_id FROM exams WHERE id=%s", a["exam_id"])
+    questions = read_questions(db, exam)
+    question_ids = {q["id"] for q in questions}
+    validate_answers(questions, saved)
+    if review_flags is not None and not expired:
+        check(set(review_flags) <= question_ids)
+        db.run(
+            "UPDATE attempts SET review_flags=%s WHERE id=%s",
+            dumps(sorted(set(review_flags))),
+            key,
+        )
+    replace_attempt_data(db, a, saved, review_flags if not expired else None)
+    finished = submit or expired
+    db.run(
+        "UPDATE attempts SET answers=%s,finished=%s,answer_revision=answer_revision+1 WHERE id=%s",
+        dumps(saved),
+        finished,
+        key,
+    )
+    if not finished:
+        return {"finished": False, "revision": a["answer_revision"] + 1, "remaining": a["deadline"] - now()}
+    candidate = db.one("SELECT name,email FROM users WHERE id=%s", a["user_id"])
+    details = grade(questions, saved)
     status = "Pending review" if any(q["earned"] is None for q in details) else "Graded"
     db.run(
         """INSERT INTO submissions(id,exam_id,exam_title,candidate_name,candidate_email,status,score,max_score,answers,started_at,submitted_at)
@@ -706,8 +880,8 @@ def pending_attempts(db, scope="", params=()):
 def expire_visible(db, user, exam_id=None):
     # Serverless instances do not have a continuously running expiry worker.
     # Reconcile deadlines whenever an authorized user views relevant records.
-    scope = " AND e.owner_id=%s" if user["role"] == "teacher" else " AND a.user_id=%s"
-    params = [user["id"]]
+    scope, params = exam_scope(db, user) if user["role"] == "teacher" else ("a.user_id=%s", (user["id"],))
+    scope, params = " AND " + scope, list(params)
     if exam_id is not None:
         scope += " AND a.exam_id=%s"
         params.append(exam_id)
@@ -733,28 +907,24 @@ def update(
     )
 
 
-def visibility(user):
-    return (
-        ("e.owner_id=%s", user["id"])
-        if user["role"] == "teacher"
-        else ("candidate_email=%s", user["email"])
-    )
+def visibility(db, user):
+    return exam_scope(db, user) if user["role"] == "teacher" else ("candidate_email=%s", (user["email"],))
 
 
 @router.get("/submissions")
 def results(user: User, db: DB):
     expire_visible(db, user)
-    scope, value = visibility(user)
+    scope, params = visibility(db, user)
     policies = features.ready(db)
-    held = "COALESCE(p.held AND p.released_at IS NULL,0)" if policies else "0"
-    join = "LEFT JOIN exam_policies p ON p.exam_id=e.id" if policies else ""
+    held = "COALESCE(p.held AND p.released_at IS NULL,0) held,o.submission_id IS NOT NULL replaced" if policies else "0 held,0 replaced"
+    join = "LEFT JOIN exam_policies p ON p.exam_id=e.id LEFT JOIN replaced_submissions o ON o.submission_id=s.id" if policies else ""
     rows = db.all(
-        f"""SELECT s.id,s.exam_id examId,exam_title title,e.kind,e.subject,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent,{held} held
+        f"""SELECT s.id,s.exam_id examId,exam_title title,e.kind,e.subject,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent,{held}
     FROM submissions s JOIN exams e ON e.id=s.exam_id {join} WHERE {scope} ORDER BY submitted_at DESC""",
-        value,
+        *params,
     )
     for row in rows:
-        row["held"] = bool(row["held"])
+        row.update(held=bool(row["held"]), replaced=bool(row["replaced"]))
         if row["held"] and user["role"] == "student":
             row.update(status="Awaiting release", score=None, feedback=None)
     return rows
@@ -762,11 +932,11 @@ def results(user: User, db: DB):
 
 @router.get("/submissions/{key}")
 def detail(key: str, user: User, db: DB):
-    scope, value = visibility(user)
+    scope, params = visibility(db, user)
     row = db.one(
         f"SELECT s.answers,s.exam_id FROM submissions s JOIN exams e ON e.id=s.exam_id WHERE s.id=%s AND {scope}",
         key,
-        value,
+        *params,
     )
     check(row, 404)
     answers = parse(row["answers"])
@@ -788,6 +958,8 @@ class Review(Model):
     points: list[StrictInt]
     # Test results from the teacher's own run, shown to the student with the marks.
     checks: list[Checks | None] = Field(default=[], max_length=50)
+    # Marks for each part of a marking guide, in the guide's own order.
+    guides: list[list[StrictInt] | None] = Field(default=[], max_length=50)
     feedback: str = Field(min_length=1, max_length=5000)
 
 
@@ -805,6 +977,14 @@ def review(key: str, data: Review, user: Teacher, db: DB):
         if result and q.get("language"):
             check(result.passed <= result.total)
             q["passed"], q["total"] = result.passed, result.total
+    for q, marks in zip(answers, data.guides):
+        if marks is not None and q.get("guide"):
+            check(
+                len(marks) == len(q["guide"]) and sum(marks) == q["earned"]
+                and all(0 <= mark <= part["points"] for mark, part in zip(marks, q["guide"])),
+                400, "The marks for each part must add up to the marks for the question.",
+            )
+            q["guide"] = [{**part, "earned": mark} for mark, part in zip(marks, q["guide"])]
     db.run(
         "UPDATE submissions SET answers=%s,score=%s,feedback=%s,status='Graded' WHERE id=%s",
         dumps(answers),
@@ -813,12 +993,12 @@ def review(key: str, data: Review, user: Teacher, db: DB):
         key,
     )
     row = db.one(
-        "SELECT a.user_id,a.exam_id,s.exam_title FROM submissions s JOIN attempts a ON a.id=s.id WHERE s.id=%s", key
+        "SELECT candidate_email email,exam_id,exam_title FROM submissions WHERE id=%s", key
     )
-    if row:
+    if row["exam_id"]:
         policy = read_policy(db, row["exam_id"])
         if not policy["held"] or policy["released_at"]:
-            send(db, [row["user_id"]], "result", "Feedback published: " + row["exam_title"],
+            send(db, ids_by_email(db, [row["email"]]).values(), "result", "Feedback published: " + row["exam_title"],
                  f"{max(0, sum(data.points))} of {sum(q['points'] for q in answers)} points", "Results")
 
 
@@ -826,7 +1006,8 @@ def review(key: str, data: Review, user: Teacher, db: DB):
 def release(key: str, user: Teacher, db: DB):
     """Publish held results to every student who has submitted."""
     features.require(db)
-    exam = db.one("SELECT id,title FROM exams WHERE id=%s AND owner_id=%s FOR UPDATE", key, user["id"])
+    scope, params = exam_scope(db, user)
+    exam = db.one(f"SELECT e.id,e.title FROM exams e WHERE e.id=%s AND {scope} FOR UPDATE", key, *params)
     check(exam, 404)
     changed = db.run(
         "UPDATE exam_policies SET released_at=UTC_TIMESTAMP() WHERE exam_id=%s AND held AND released_at IS NULL", key
@@ -843,7 +1024,8 @@ def percent(part, whole):
 
 
 def exam_submissions(db, key, user):
-    exam = db.one("SELECT id,title,pass_percent FROM exams WHERE id=%s AND owner_id=%s", key, user["id"])
+    scope, params = exam_scope(db, user)
+    exam = db.one(f"SELECT e.id,e.title,e.pass_percent FROM exams e WHERE e.id=%s AND {scope}", key, *params)
     check(exam, 404)
     expire_visible(db, user, key)
     signals = features.ready(db)
@@ -852,7 +1034,8 @@ def exam_submissions(db, key, user):
     rows = db.all(
         f"""SELECT s.candidate_name name,s.candidate_email email,s.status,s.score,s.max_score maximum,
         s.answers,s.submitted_at submittedAt,{extra} FROM submissions s {join}
-        WHERE s.exam_id=%s ORDER BY s.submitted_at LIMIT 2000""",
+        WHERE s.exam_id=%s {"AND NOT EXISTS(SELECT 1 FROM replaced_submissions o WHERE o.submission_id=s.id)" if signals else ""}
+        ORDER BY s.submitted_at LIMIT 2000""",
         key,
     )
     for row in rows:
@@ -863,7 +1046,7 @@ def exam_submissions(db, key, user):
 @router.get("/exams/{key}/analytics")
 def analytics(key: str, user: Teacher, db: DB):
     exam, rows = exam_submissions(db, key, user)
-    started = db.one("SELECT COUNT(*) total FROM attempts WHERE exam_id=%s", key)["total"]
+    started = db.one("SELECT COUNT(*) total FROM attempts WHERE exam_id=%s AND user_id IS NOT NULL", key)["total"]
     graded = [row for row in rows if row["status"] == "Graded" and row["maximum"]]
     scores = [row["score"] * 100 / row["maximum"] for row in graded]
     distribution = [0] * 10
@@ -918,3 +1101,110 @@ def export(key: str, user: Teacher, db: DB):
             for row in rows
         ],
     )
+
+
+@router.get("/exams/{key}/practice")
+def practise(key: str, user: Student, db: DB):
+    """A fresh copy of a practice test. Nothing is stored until the answers are checked."""
+    exam = open_exam(db, key, user)
+    check(is_practice(db, key), 404, "This is not a practice test.")
+    closes = read_policy(db, key)["closes_at"]
+    check(not closes or now() < closes, 403, "This assessment has closed.")
+    questions = [for_student(q) for q in read_questions(db, exam)]
+    if exam["shuffle_questions"]:
+        shuffle(questions)
+    return {"title": exam["title"], "questions": questions}
+
+
+class Practice(Model):
+    answers: AnswerMap
+
+
+@router.post("/exams/{key}/practice")
+def check_practice(key: str, data: Practice, user: Student, db: DB):
+    auth_limit("practice", user["id"], 120, 3600)
+    practise(key, user, db)
+    questions = read_questions(db, db.one("SELECT id,questions FROM exams WHERE id=%s", key))
+    validate_answers(questions, data.answers)
+    details = grade(questions, data.answers)
+    for q, result in zip(questions, details):
+        result["id"] = q["id"]
+        result["expected"] = (
+            q["exactAnswer"] if q["type"] == "exact"
+            else "\n".join(q["options"][n] for n in q.get("correctOptionIndexes") or [q["correctOptionIndex"]])
+            if q["type"] in ("mcq", "multiple") else None
+        )
+        # Hidden tests stay with the teacher, who may use the question in a real exam.
+        result["tests"] = [test for test in result.get("tests", []) if not test["hidden"]]
+    marked = [result for result in details if result["earned"] is not None]
+    score, maximum = max(0, sum(r["earned"] for r in marked)), sum(r["points"] for r in marked)
+    if maximum:
+        db.run(
+            "INSERT INTO practice_results(id,exam_id,user_id,score,maximum,taken_at) VALUES(%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))",
+            uid(), key, user["id"], score, maximum,
+        )
+    return {"score": score, "maximum": maximum, "answers": details}
+
+
+@router.get("/exams/{key}/practised")
+def practised(key: str, user: Teacher, db: DB):
+    """Who has used a practice test, and how they got on."""
+    features.require(db)
+    owned_exam(db, key, user)
+    rows = db.all(
+        """SELECT u.name,u.email,COUNT(*) tries,ROUND(MAX(r.score*100/r.maximum)) best,MAX(r.taken_at) latest
+        FROM practice_results r JOIN users u ON u.id=r.user_id WHERE r.exam_id=%s GROUP BY u.id,u.name,u.email ORDER BY u.name""", key,
+    )
+    return [{**row, "best": int(row["best"]), "latest": row["latest"].isoformat() + "Z"} for row in rows]
+
+
+WORD = re.compile(r"[A-Za-z_]\w*|\d+(?:\.\d+)?|\S")
+COMMENTS = {"python": re.compile(r"#[^\n]*")}
+C_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+KEYWORDS = set(
+    "if else elif for while do switch case break continue return def class function var let const int long float double char bool "
+    "string void import from include using namespace public static new try except catch finally in not and or is lambda print "
+    "len range input map filter sorted sort push append cin cout printf scanf console log true false null none".split()
+)
+
+
+def fingerprint(code, language):
+    """Every run of six tokens, with names and numbers blanked so renaming variables hides nothing."""
+    code = COMMENTS.get(language, C_COMMENTS).sub(" ", code)
+    tokens = []
+    for token in WORD.findall(code):
+        word = token.lower()
+        tokens.append(word if word in KEYWORDS or not (token[0].isalnum() or token[0] == "_") else "0" if token[0].isdigit() else "x")
+    return {tuple(tokens[n:n + 6]) for n in range(len(tokens) - 5)}
+
+
+def alike(rows, index, starter, language):
+    """Pairs of answers to one question that share most of their structure."""
+    given = fingerprint(starter or "", language)
+    prints = []
+    for row in rows:
+        answer = row["answers"][index]["answer"] if index < len(row["answers"]) else ""
+        marks = fingerprint(answer, language) - given
+        # Very short programs look alike because there is only one way to write them.
+        if len(marks) >= 20:
+            prints.append((row, answer, marks))
+    pairs = []
+    # shortcut: compares every pair, fine for a few hundred students. Index the fingerprints beyond that.
+    for (a, code_a, marks_a), (b, code_b, marks_b) in combinations(prints[:400], 2):
+        share = len(marks_a & marks_b) / min(len(marks_a), len(marks_b))
+        if share >= 0.7:
+            pairs.append({"likeness": round(share * 100), "people": [
+                {"name": a["name"], "email": a["email"], "code": code_a}, {"name": b["name"], "email": b["email"], "code": code_b},
+            ]})
+    return sorted(pairs, key=lambda pair: -pair["likeness"])[:30]
+
+
+@router.get("/exams/{key}/similar")
+def similar(key: str, user: Teacher, db: DB):
+    """Code answers that look alike, for the teacher to judge. Nothing is stored and no mark changes."""
+    exam, rows = exam_submissions(db, key, user)
+    questions = read_questions(db, db.one("SELECT id,questions FROM exams WHERE id=%s", exam["id"]))
+    return [
+        {"question": q["questionText"], "language": q["language"], "pairs": alike(rows, index, q["starter"], q["language"])}
+        for index, q in enumerate(questions) if q["type"] == "coding" and q.get("language")
+    ]

@@ -1,6 +1,8 @@
 """Additive "campus" schema: notifications, notebook, session details, password
 links, assessment policies, coursework grading, code questions, live interviews,
-photos, record owners and the extra details of classes, notices, resources and notes.
+photos, record owners, practice tests, retakes, the question bank, shared classes,
+timetables, leave, discussions, grade weights, reminders, phone alerts and the extra
+details of classes, notices, resources and notes.
 
 Every object here is a new table. Existing tables are never altered, so the
 previous release keeps working against an upgraded database and this release
@@ -10,7 +12,7 @@ import re
 
 from db import DatabaseUnavailable, check, engine
 
-VERSION = "2026-12-campus-v4"
+VERSION = "2026-12-campus-v5"
 PENDING = "This feature needs a database update. Ask your Iris administrator to apply it."
 
 _ready = False
@@ -52,6 +54,7 @@ def migrate(conn):
     attempt, work = reference(conn, "attempts"), reference(conn, "task_submissions")
     session = reference(conn, "sessions", "digest")
     question, group = reference(conn, "assessment_questions"), reference(conn, "classes")
+    result = reference(conn, "submissions")
     task, notice, resource = reference(conn, "tasks"), reference(conn, "notices"), reference(conn, "notes")
     for statement in (
         f"""CREATE TABLE IF NOT EXISTS notifications (
@@ -226,6 +229,122 @@ def migrate(conn):
           record_id CHAR(36) PRIMARY KEY,
           owner_id {user} NOT NULL,
           CONSTRAINT fk_record_owners FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS practice_papers (
+          exam_id {exam} PRIMARY KEY,
+          CONSTRAINT fk_practice_papers FOREIGN KEY(exam_id) REFERENCES exams(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS practice_results (
+          id CHAR(36) PRIMARY KEY,
+          exam_id {exam} NOT NULL,
+          user_id {user} NOT NULL,
+          score SMALLINT UNSIGNED NOT NULL,
+          maximum SMALLINT UNSIGNED NOT NULL,
+          taken_at DATETIME(6) NOT NULL,
+          INDEX practice_history (exam_id,user_id,taken_at),
+          CONSTRAINT fk_practice_exam FOREIGN KEY(exam_id) REFERENCES exams(id) ON DELETE CASCADE,
+          CONSTRAINT fk_practice_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS exam_allowances (
+          exam_id {exam} NOT NULL,
+          user_id {user} NOT NULL,
+          extra_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+          open_until BIGINT,
+          PRIMARY KEY(exam_id,user_id),
+          CONSTRAINT fk_allowance_exam FOREIGN KEY(exam_id) REFERENCES exams(id) ON DELETE CASCADE,
+          CONSTRAINT fk_allowance_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS replaced_submissions (
+          submission_id {result} PRIMARY KEY,
+          replaced_at DATETIME NOT NULL,
+          CONSTRAINT fk_replaced_submissions FOREIGN KEY(submission_id) REFERENCES submissions(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS question_guides (
+          question_id {question} PRIMARY KEY,
+          parts JSON NOT NULL,
+          CONSTRAINT fk_question_guides FOREIGN KEY(question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS question_bank (
+          id CHAR(36) PRIMARY KEY,
+          owner_id {user} NOT NULL,
+          subject VARCHAR(200) NOT NULL,
+          data JSON NOT NULL,
+          created_at DATETIME(6) NOT NULL,
+          INDEX question_bank_owner (owner_id,created_at),
+          CONSTRAINT fk_question_bank FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        # A shared class lists its whole team, the first teacher included.
+        f"""CREATE TABLE IF NOT EXISTS class_teachers (
+          class_id {group} NOT NULL,
+          user_id {user} NOT NULL,
+          PRIMARY KEY(class_id,user_id),
+          CONSTRAINT fk_class_teachers_class FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE,
+          CONSTRAINT fk_class_teachers_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS class_codes (
+          class_id {group} PRIMARY KEY,
+          code CHAR(8) NOT NULL UNIQUE,
+          CONSTRAINT fk_class_codes FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS timetable_slots (
+          class_id {group} NOT NULL,
+          weekday TINYINT UNSIGNED NOT NULL,
+          period TINYINT UNSIGNED NOT NULL,
+          starts CHAR(5) NOT NULL,
+          ends CHAR(5) NOT NULL,
+          room VARCHAR(80) NOT NULL DEFAULT '',
+          PRIMARY KEY(class_id,weekday,period),
+          CONSTRAINT fk_timetable_slots FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS leave_requests (
+          id CHAR(36) PRIMARY KEY,
+          student_id {user} NOT NULL,
+          starts_on DATE NOT NULL,
+          ends_on DATE NOT NULL,
+          reason VARCHAR(1000) NOT NULL,
+          image MEDIUMBLOB,
+          state VARCHAR(10) NOT NULL DEFAULT 'pending',
+          decided_by VARCHAR(255) NOT NULL DEFAULT '',
+          note VARCHAR(500) NOT NULL DEFAULT '',
+          created_at DATETIME(6) NOT NULL,
+          INDEX leave_student (student_id,state,starts_on),
+          CONSTRAINT fk_leave_requests FOREIGN KEY(student_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS discussion_posts (
+          id CHAR(36) PRIMARY KEY,
+          topic VARCHAR(8) NOT NULL,
+          record_id VARCHAR(255) NOT NULL,
+          author_id {user} NOT NULL,
+          body VARCHAR(2000) NOT NULL,
+          created_at DATETIME(6) NOT NULL,
+          INDEX discussion_thread (topic,record_id,created_at),
+          CONSTRAINT fk_discussion_posts FOREIGN KEY(author_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS grade_weights (
+          class_id {group} PRIMARY KEY,
+          exams TINYINT UNSIGNED NOT NULL,
+          assignments TINYINT UNSIGNED NOT NULL,
+          attendance TINYINT UNSIGNED NOT NULL,
+          missing_zero BOOLEAN NOT NULL,
+          CONSTRAINT fk_grade_weights FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE
+        )""",
+        # One row per record and due time, so moving a deadline reminds people again.
+        """CREATE TABLE IF NOT EXISTS reminders (
+          record_id VARCHAR(255) NOT NULL,
+          due BIGINT NOT NULL,
+          PRIMARY KEY(record_id,due)
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS push_devices (
+          digest CHAR(64) PRIMARY KEY,
+          user_id {user} NOT NULL,
+          endpoint VARCHAR(1000) NOT NULL,
+          created_at DATETIME NOT NULL,
+          INDEX push_devices_user (user_id),
+          CONSTRAINT fk_push_devices FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        """CREATE TABLE IF NOT EXISTS push_keys (
+          id TINYINT PRIMARY KEY,
+          private_key TEXT NOT NULL
         )""",
     ):
         conn.exec_driver_sql(statement)

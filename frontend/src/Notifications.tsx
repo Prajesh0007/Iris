@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, CalendarDays, CheckCheck, ClipboardList, FileText, GraduationCap, Library, Megaphone, PanelTop, UserRound } from "lucide-react";
+import { AlarmClock, Bell, CalendarDays, CheckCheck, ClipboardList, FileText, GraduationCap, Library, Megaphone, MessageCircle, PanelTop, UserRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, when } from "./api";
 import { pages, type Page } from "./pages";
@@ -10,6 +10,7 @@ export type Inbox = { available: boolean; unread: number; items: Item[] };
 const icons: Record<string, LucideIcon> = {
   assessment: FileText, result: CheckCheck, review: CheckCheck, notice: PanelTop, resource: Library,
   assignment: ClipboardList, attendance: GraduationCap, event: CalendarDays, announcement: Megaphone, account: UserRound,
+  discussion: MessageCircle, reminder: AlarmClock,
 };
 
 /** Refresh every 45 seconds, but only while someone is looking at the page. */
@@ -113,7 +114,7 @@ export function NotificationBell({ controls, go }: { controls: Controls; go: (pa
   );
 }
 
-const kindNames = { assessment: "Exams and interviews", result: "Results", assignment: "Assignments", attendance: "Attendance", notice: "Notices", resource: "Library", review: "To mark", announcement: "Announcements", account: "Accounts" };
+const kindNames = { assessment: "Exams and interviews", result: "Results", assignment: "Assignments", attendance: "Attendance", notice: "Notices", resource: "Library", review: "To mark", announcement: "Announcements", discussion: "Questions", reminder: "Reminders", account: "Accounts" };
 
 export default function NotificationCentre({ controls, go }: { controls: Controls; go: (page: Page) => void }) {
   const { inbox, error } = controls;

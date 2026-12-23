@@ -145,3 +145,54 @@ td > .link { gap: 10px; }
 /* Lists that are not in a stack keep their own distance. */
 .view-surface > .chips, .view-surface > .shelf, .view-surface > h2 { margin-bottom: 20px; }
 .view-surface > .panel:has(> .chart) { margin-bottom: 20px; }
+
+/* Question tools */
+.guide { padding-top: 12px; }
+.guide-part { display: grid; grid-template-columns: minmax(0, 1fr) 110px auto; gap: 10px; align-items: end; }
+.guide-marks { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.guide-marks legend { margin-bottom: 8px; font-weight: 600; }
+.bank { max-height: 46dvh; overflow-y: auto; }
+.bank .option { flex: 1; align-items: flex-start; }
+.bank strong { white-space: pre-wrap; overflow-wrap: anywhere; }
+.problems { display: grid; gap: 4px; padding-left: 20px; list-style: disc; }
+.allowance { padding-top: 14px; }
+.wide-modal { width: min(1080px, calc(100vw - 28px)); }
+
+/* Classes */
+.join { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 14px; margin-bottom: 20px; }
+.join > label { flex: 0 1 300px; }
+.join > [role="alert"], .join > [role="status"] { flex-basis: 100%; }
+.join-code { font: 560 38px/1.2 "Atkinson Hyperlegible Mono Variable", ui-monospace, monospace; letter-spacing: .06em; color: var(--accent-ink); }
+.discussion > summary { display: flex; align-items: center; gap: 8px; }
+.discussion > summary svg { width: 17px; height: 17px; }
+.thread { padding-top: 12px; }
+.thread > ul { display: grid; gap: 12px; }
+.thread li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 11px; align-items: start; }
+.thread li p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.thread .from-teacher > div { padding: 10px 14px; border-radius: 14px; background: var(--accent-wash); }
+.thread-form { display: grid; gap: 10px; justify-items: start; }
+.thread-form label { width: 100%; }
+.slot-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; padding-bottom: 14px; border-bottom: 1px solid var(--edge); }
+.week { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; align-items: start; }
+.week .panel { display: grid; gap: 12px; padding: 18px; }
+.week h2 { display: flex; align-items: center; gap: 9px; font-size: 18px; }
+.week ol { display: grid; gap: 8px; }
+.week li { display: grid; gap: 1px; padding: 11px 13px; border-radius: 13px; background: var(--raised); }
+.week .is-today li { background: var(--accent-wash); }
+
+/* Grades */
+.split.thirds-even { grid-template-columns: repeat(3, 1fr); }
+.gradebook th, .gradebook td { min-width: 92px; white-space: nowrap; }
+.gradebook thead th span { display: block; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.gradebook thead small { font-weight: 430; }
+.gradebook :is(th, td):first-child { position: sticky; left: 0; background: var(--surface); }
+.gradebook .cell-missing { color: var(--danger-ink); }
+.gradebook .cell-waiting, .gradebook .cell-held { color: var(--muted); }
+.report-subject .final { font-size: 30px; font-weight: 500; letter-spacing: -.03em; }
+@media (max-width: 760px) {
+  .slot-row { grid-template-columns: 1fr 1fr; }
+  .split.thirds-even { grid-template-columns: 1fr; }
+}
+@media print {
+  .report-card .stats { display: none; }
+}

@@ -49,6 +49,11 @@ aside nav button:hover { color: var(--ink); }
 aside nav button[aria-current="page"] { background: var(--accent-wash); color: var(--accent-ink); font-weight: 600; }
 aside nav button[aria-current="page"] svg { color: var(--accent-ink); }
 aside nav .nav-more { display: none; }
+/* Every page stays in view on a laptop, without scrolling the menu. */
+@media (max-height: 900px) and (min-width: 761px) {
+  aside nav { gap: 8px; }
+  aside nav button { min-height: 34px; padding-block: 4px; }
+}
 .account { display: flex; gap: 6px; padding-top: 12px; border-top: 1px solid var(--edge); }
 .account button { border-color: transparent; background: none; }
 .account .account-link { border-radius: 14px; flex: 1; justify-content: flex-start; padding: 6px 8px; text-align: left; }

@@ -30,14 +30,47 @@ def own(db, user, key):
 
 def locked_ids(db, user, key=None):
     """Classroom records that belong to another active teacher. Anything without an owner,
-    and anything whose teacher was suspended or changed role, stays open to every teacher."""
+    and anything whose teacher was suspended or changed role, stays open to every teacher.
+    So does a shared class, with its work, for the colleagues who share it."""
     if user["role"] != "teacher" or not features.ready(db):
         return set()
-    return {row["id"] for row in db.all(
-        """SELECT o.record_id id FROM record_owners o JOIN users u ON u.id=o.owner_id
+    owners = {row["id"]: row["owner_id"] for row in db.all(
+        """SELECT o.record_id id,o.owner_id FROM record_owners o JOIN users u ON u.id=o.owner_id
         WHERE u.id<>%s AND u.role='teacher' AND u.suspended=0""" + (" AND o.record_id=%s" if key else ""),
         user["id"], *([key] if key else []),
     )}
+    teams = {}
+    for row in db.all(
+        """SELECT t.class_id,t.user_id FROM class_teachers t
+        JOIN class_teachers mine ON mine.class_id=t.class_id AND mine.user_id=%s""", user["id"],
+    ) if owners else []:
+        teams.setdefault(row["class_id"], set()).add(row["user_id"])
+    locked = owners.keys() - teams.keys()
+    if teams:
+        places = ",".join(["%s"] * len(teams))
+        for table in ("tasks", "notes", "notices"):
+            for row in db.all(f"SELECT record_id,class_id FROM {table}_class_targets WHERE class_id IN ({places})", *teams):
+                # Work that a teacher outside the team set for the class stays theirs.
+                if owners.get(row["record_id"]) in teams[row["class_id"]]:
+                    locked.discard(row["record_id"])
+    return locked
+
+
+def with_questions(db, topic, rows):
+    """How many messages each record has, so nobody opens an empty thread to find out."""
+    totals = {row["record_id"]: row["total"] for row in db.all(
+        "SELECT record_id,COUNT(*) total FROM discussion_posts WHERE topic=%s GROUP BY record_id", topic
+    )} if features.ready(db) else {}
+    for row in rows:
+        row["messages"] = totals.get(row["id"], 0)
+    return rows
+
+
+def forget(db, key):
+    """What was kept beside a record that has just been deleted."""
+    if features.ready(db):
+        db.run("DELETE FROM record_owners WHERE record_id=%s", key)
+        db.run("DELETE FROM discussion_posts WHERE record_id=%s", key)
 
 
 def check_owner(db, user, key):
@@ -110,11 +143,11 @@ def names_by_email(db, emails):
 @router.get("/classes")
 def classes(user: User, db: DB):
     if user["role"] == "student":
-        return with_details(db, db.all(
+        return with_questions(db, "class", with_details(db, db.all(
             """SELECT c.id,c.name,(SELECT COUNT(*) FROM class_members o WHERE o.class_id=c.id) size
             FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s ORDER BY c.name""",
             user["email"],
-        ))
+        )))
     records = db.all("SELECT id,name FROM classes ORDER BY name")
     members = db.all("SELECT class_id,email FROM class_members ORDER BY email")
     names = names_by_email(db, {member["email"] for member in members})
@@ -123,7 +156,18 @@ def classes(user: User, db: DB):
         memberships.setdefault(member["class_id"], []).append(
             {"email": member["email"], "name": names.get(member["email"].lower())}
         )
-    return with_locks(db, user, with_details(db, [dict(c, students=memberships.get(c["id"], [])) for c in records]))
+    rows = with_questions(db, "class", with_locks(db, user, with_details(db, [dict(c, students=memberships.get(c["id"], [])) for c in records])))
+    if features.ready(db):
+        codes = {row["class_id"]: row["code"] for row in db.all("SELECT class_id,code FROM class_codes")}
+        owners = {row["record_id"]: row["owner_id"] for row in db.all("SELECT record_id,owner_id FROM record_owners")}
+        teams = {}
+        for row in db.all("SELECT t.class_id,u.id,u.name,u.email FROM class_teachers t JOIN users u ON u.id=t.user_id ORDER BY u.name"):
+            teams.setdefault(row["class_id"], []).append(row)
+        for row in rows:
+            row["code"] = None if row["locked"] else codes.get(row["id"])
+            row["mine"] = owners.get(row["id"]) in (None, user["id"])
+            row["teachers"] = [{"name": t["name"], "email": t["email"]} for t in teams.get(row["id"], []) if t["id"] != owners.get(row["id"])]
+    return rows
 
 
 @router.post("/classes", status_code=201)
@@ -175,6 +219,7 @@ def delete_group(key: str, user: Teacher, db: DB):
         )
     db.run("DELETE FROM class_members WHERE class_id=%s", key)
     db.run("DELETE FROM classes WHERE id=%s", key)
+    forget(db, key)
 
 
 def scoped(db, user, sql):
@@ -268,7 +313,12 @@ def existing_roll(user: Teacher, db: DB, classId: str, date: date, period: int):
     topic = features.ready(db) and db.one(
         "SELECT topic FROM attendance_topics WHERE class_id=%s AND date=%s AND period=%s", classId, date, period
     )
-    return {"recorded": bool(rows), "statuses": {row["email"]: row["status"] for row in rows}, "topic": topic["topic"] if topic else ""}
+    # Imported here because classroom depends on this module.
+    from classroom import on_leave
+
+    members = [row["email"] for row in db.all("SELECT email FROM class_members WHERE class_id=%s", classId)]
+    return {"recorded": bool(rows), "statuses": {row["email"]: row["status"] for row in rows}, "topic": topic["topic"] if topic else "",
+            "leave": sorted(on_leave(db, members, date))}
 
 
 @router.get("/attendance/export")
@@ -310,6 +360,13 @@ def record(data: Roll, user: Teacher, db: DB):
         for email in set(emails):
             check(email in members and email not in marks, 400, "Give each class member one status.")
             marks[email] = status
+    from classroom import on_leave
+
+    # Approved leave covers an absence, whatever was ticked on the roll.
+    for email in members - marks.keys():
+        marks[email] = "Absent"
+    for email in on_leave(db, [e for e in members if marks[e] == "Absent"], data.date):
+        marks[email] = "Excused"
     previous = {
         row["email"]: row["status"]
         for row in db.all(
@@ -333,7 +390,7 @@ def record(data: Roll, user: Teacher, db: DB):
                     e,
                     data.date,
                     data.period,
-                    marks.get(e, "Absent"),
+                    marks[e],
                 )
                 for e in members
             ],
@@ -344,7 +401,7 @@ def record(data: Roll, user: Teacher, db: DB):
             data.classId, data.date, data.period, data.topic,
         )
     # Saving a correction only alerts students who are newly marked absent.
-    absent = [e for e in members if e not in marks and previous.get(e) != "Absent"]
+    absent = [e for e in members if marks[e] == "Absent" and previous.get(e) != "Absent"]
     send(
         db, ids_by_email(db, absent).values(), "attendance", f"Marked absent: {group['name']}",
         f"{data.date.isoformat()}, period {data.period}. Contact your teacher if this is wrong.", "Attendance",
@@ -551,6 +608,7 @@ def remove(
             "Students have already submitted work, so this assignment is kept.",
         )
     db.run(f"DELETE FROM {table} WHERE id=%s", key)
+    forget(db, key)
 
 
 def decode(value):
@@ -626,7 +684,7 @@ def notes(user: User, db: DB):
     for row in rows:
         row["saved"] = bool(row.get("saved"))
         row["date"] = row["date"].isoformat() + "Z" if row["date"] else None
-    return visible(db, user, rows, "notes")
+    return with_questions(db, "note", visible(db, user, rows, "notes"))
 
 
 class Saved(Model):
@@ -690,7 +748,7 @@ def tasks(user: User, db: DB):
     )
     for row in rows:
         row["allowLate"] = bool(row["allowLate"])
-    return visible(db, user, rows, "tasks")
+    return with_questions(db, "task", visible(db, user, rows, "tasks"))
 
 
 def save_task_details(db, key, data):

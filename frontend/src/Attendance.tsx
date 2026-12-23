@@ -4,6 +4,7 @@ import { Download, Flame, GraduationCap, Plus } from "lucide-react";
 import { api, download, useData } from "./api";
 import { StatusBar } from "./charts";
 import { useFeatures } from "./features";
+import { LeaveRequests, MyLeave } from "./Leave";
 import { Avatar } from "./photos";
 import { Chips, Empty, Loading, Modal, Section, Stat, Tilt } from "./ui";
 
@@ -239,6 +240,7 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
   const [marks, mark] = useState<Record<string, Status>>({});
   const [recorded, setRecorded] = useState(false);
   const [ready, setReady] = useState(false);
+  const [away, setAway] = useState<string[]>([]);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
   const members = classes.find((c) => c.id === classId)?.students ?? [];
@@ -248,9 +250,10 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
     let active = true;
     mark({}); setRecorded(false); setReady(false); setTopic("");
     if (!classId || !date || !Number.isInteger(slot) || slot < 1 || slot > 24) return;
-    api<{ recorded: boolean; statuses: Record<string, Status>; topic: string }>(`attendance/roll?classId=${encodeURIComponent(classId)}&date=${date}&period=${slot}`).then((roll) => {
+    api<{ recorded: boolean; statuses: Record<string, Status>; topic: string; leave: string[] }>(`attendance/roll?classId=${encodeURIComponent(classId)}&date=${date}&period=${slot}`).then((roll) => {
       if (!active) return;
-      mark(roll.statuses); setTopic(roll.topic); setRecorded(roll.recorded); setReady(true); fail("");
+      setAway(roll.leave);
+      mark({ ...Object.fromEntries(roll.leave.map((email) => [email, "Excused" as Status])), ...roll.statuses }); setTopic(roll.topic); setRecorded(roll.recorded); setReady(true); fail("");
     }, (problem) => { if (active) fail(problem.message); });
     return () => { active = false; };
   }, [classId, date, slot]);
@@ -285,7 +288,7 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
           <ul className="roll">
             {members.map((member) => (
               <li key={member.email}>
-                <span className="person"><Avatar email={member.email} name={member.name} size={42} /><span><strong>{member.name ?? member.email}</strong>{member.name && <small>{member.email}</small>}</span></span>
+                <span className="person"><Avatar email={member.email} name={member.name} size={42} /><span><strong>{member.name ?? member.email}</strong>{member.name && <small>{member.email}</small>}{away.includes(member.email.toLowerCase()) && <small>On approved leave</small>}</span></span>
                 <fieldset className="segmented" aria-label={"Attendance for " + (member.name ?? member.email)}>
                   {statuses.map((status) => (
                     <label key={status} className={"mark-" + status.toLowerCase()}><input type="radio" name={"status-" + member.email} value={status} required checked={marks[member.email] === status} onChange={() => mark({ ...marks, [member.email]: status })} />{status}</label>
@@ -409,5 +412,14 @@ function TeacherAttendance() {
 }
 
 export default function Attendance({ teacher }: { teacher: boolean }) {
-  return teacher ? <TeacherAttendance /> : <StudentAttendance />;
+  const upgraded = useFeatures();
+  const [tab, choose] = useState<"roll" | "leave">("roll");
+  const [answers, count] = useState(0);
+  if (!teacher) return <div className="stack">{upgraded && <MyLeave />}<StudentAttendance /></div>;
+  return (
+    <div className="stack">
+      {upgraded && <Chips<"roll" | "leave"> label="Attendance or leave" value={tab} choose={choose} options={[{ value: "roll", name: "Attendance" }, { value: "leave", name: "Leave requests" }]} />}
+      {tab === "leave" ? <LeaveRequests answered={() => count(answers + 1)} /> : <TeacherAttendance key={answers} />}
+    </div>
+  );
 }

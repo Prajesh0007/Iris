@@ -24,9 +24,12 @@ import Analytics from "./Analytics";
 import { Bars, Trend } from "./charts";
 import { useTests, Verdicts, Workbench } from "./Code";
 import { Composer, questionTypes } from "./Composer";
+import { Allowances, Practised } from "./ExamTools";
 import { useFeatures } from "./features";
 import { LiveForm, LiveList, LiveRoom } from "./Live";
 import { Avatar } from "./photos";
+import { Practice } from "./Practice";
+import type { GuidePart } from "./QuestionTools";
 import { languages, useLanguages } from "./run";
 import type { CodeTest, Language } from "./run";
 import { Aperture, Chips, Empty, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
@@ -48,6 +51,11 @@ type Entry = {
   needsCode: number;
   trackFocus: number;
   resultsHeld: number;
+  practice: number;
+  tries: number;
+  best: number | null;
+  extraMinutes: number;
+  mine: number;
 };
 type Question = {
   id: string;
@@ -81,7 +89,7 @@ function stateOf(e: Entry, now: number) {
   if (e.deadline) return "In progress";
   if (e.closesAt && e.closesAt <= now) return "Closed";
   if (Date.parse(e.startTime) > now) return "Scheduled";
-  return "Open";
+  return e.practice ? "Practice" : "Open";
 }
 function timing(e: Entry, now: number) {
   const state = stateOf(e, now);
@@ -117,12 +125,14 @@ export function Catalog({
   const [editing, setEditing] = useState<{ id: string; data: any }>();
   const [filter, setFilter] = useState("all");
   const [report, showReport] = useState("");
+  const [drill, practise] = useState("");
   const [code, setCode] = useState("");
   const now = useNow();
   const matching = data?.filter((e) => e.kind === kind && (e.title + " " + e.subject).toLowerCase().includes(query.toLowerCase()));
   const list = matching?.filter((e) => filter === "all" || stateOf(e, now) === filter);
-  const states = teacher ? ["Open", "Scheduled", "Draft", "Closed"] : ["In progress", "Open", "Scheduled", "Submitted", "Closed"];
+  const states = teacher ? ["Open", "Practice", "Scheduled", "Draft", "Closed"] : ["In progress", "Open", "Practice", "Scheduled", "Submitted", "Closed"];
   const Icon = kind === "exam" ? FileText : MessagesSquare;
+  if (drill) return <Practice id={drill} back={() => { practise(""); reload(); }} />;
   if (report) return <Analytics id={report} back={() => showReport("")} />;
   if (entry && attempt)
     return <Session entry={entry} attempt={attempt} results={results} />;
@@ -211,14 +221,16 @@ export function Catalog({
               <h2>{e.title}</h2>
               {e.description && <p className="clamp">{e.description}</p>}
               <dl className="facts">
-                <div><dt>Time</dt><dd>{e.durationMinutes} min</dd></div>
+                <div><dt>{e.practice && !teacher ? "Your tries" : "Time"}</dt><dd>{e.practice ? (teacher ? "No limit" : e.tries) : e.durationMinutes + e.extraMinutes + " min"}</dd></div>
                 <div><dt>Questions</dt><dd>{e.count}</dd></div>
                 <div><dt>Set by</dt><dd>{e.author}</dd></div>
               </dl>
+              {Boolean(e.practice) && e.best != null && <small className="timing"><Check aria-hidden="true" />Your best is {e.best}%</small>}
               {timing(e, now) && <small className="timing"><Clock3 aria-hidden="true" />{timing(e, now)}</small>}
               <button
                 onClick={() => {
                   if (e.finished) return results();
+                  if (!teacher && stateOf(e, now) === "Practice") return practise(e.id);
                   select(e);
                   fail("");
                   setCode("");
@@ -230,7 +242,7 @@ export function Catalog({
                     ? "View results"
                     : e.deadline
                       ? "Resume"
-                      : "View details"}
+                      : stateOf(e, now) === "Practice" ? "Practise" : "View details"}
               </button>
             </Tilt>
           ))}
@@ -241,7 +253,7 @@ export function Catalog({
             <h2>{entry.title}</h2>
             <p>{entry.description}</p>
             <strong>
-              {entry.durationMinutes} minutes, {entry.count} {entry.count === 1 ? "question" : "questions"}
+              {entry.practice ? "Practice test" : entry.durationMinutes + entry.extraMinutes + " minutes"}, {entry.count} {entry.count === 1 ? "question" : "questions"}
             </strong>
             {teacher ? (
               <Preview
@@ -260,6 +272,7 @@ export function Catalog({
               <>
                 <ul className="rules">
                   <li>You have one attempt.</li>
+                  {entry.extraMinutes > 0 && <li>Your time includes {entry.extraMinutes} extra minutes.</li>}
                   <li>The timer keeps running if you leave. When it ends, Iris submits your last saved answers.</li>
                   <li>Your teacher marks written and coding answers.</li>
                   <li>In code questions you can run your program as often as you like.</li>
@@ -297,7 +310,7 @@ export function Catalog({
                   >
                     Duplicate as draft
                   </button>
-                  <button
+                  {Boolean(entry.mine) && <button
                     className="danger"
                     disabled={busy}
                     onClick={async () => {
@@ -317,7 +330,7 @@ export function Catalog({
                     }}
                   >
                     Archive
-                  </button>
+                  </button>}
                 </>
               ) : (
                 <button
@@ -349,10 +362,12 @@ export function Catalog({
 function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void; analyse: () => void }) {
   const { data, error, reload } = useData<any>("exams/" + id);
   const [failure, fail] = useState("");
+  const upgraded = useFeatures();
   const progress = useData("exams/" + id + "/progress");
   return (
     <>
       {(error || failure) && <div role="alert">{error || failure}</div>}
+      {data?.practice ? <><strong>Who has practised</strong><Practised id={id} /></> : <>
       <div className="row">
         <button onClick={analyse}><BarChart3 />Scores and questions</button>
         {data?.holdResults && (data.released ? <small>Results released to students.</small> : (
@@ -386,6 +401,8 @@ function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void;
           </span>
         </div>
       ))}
+      {data && data.publicationState === "published" && upgraded && <Allowances id={id} classes={data.classes ?? []} people={progress.data ?? []} changed={progress.reload} />}
+      </>}
       <div className="row">
         <strong>Answer key</strong>
         {data?.editable && (
@@ -409,6 +426,7 @@ function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void;
                   .join(", ")}
             {q.exactAnswer && "Answer: " + q.exactAnswer}
             {q.language && `${languages[q.language]}, ${q.tests.length} ${q.tests.length === 1 ? "test" : "tests"}.`}
+            {q.guide && " Marks for " + q.guide.map((part: GuidePart) => `${part.name} (${part.points})`).join(", ") + "."}
           </p>
         </div>
       ))}
@@ -443,7 +461,7 @@ function Session({
   );
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
-  const [deadline] = useState(() => Date.now() + attempt.remaining);
+  const [deadline, extend] = useState(() => Date.now() + attempt.remaining);
   const [seconds, tick] = useState(Math.ceil(attempt.remaining / 1000));
   const latest = useRef(work);
   const saved = useRef(server);
@@ -464,6 +482,12 @@ function Session({
     say(stored ? "Saving…" : "Saving… Keep this tab open.");
   }
 
+  /** The teacher may have added time since this page was opened. */
+  function addTime(remaining: number) {
+    const next = Date.now() + remaining;
+    extend((current) => (next > current + 5000 ? next : current));
+  }
+
   function send(final: boolean) {
     if (submitted.current || finished.current) return;
     if (final) {
@@ -479,7 +503,7 @@ function Session({
       )
         return;
       try {
-        const result = await api<{ finished: boolean; revision: number }>(
+        const result = await api<{ finished: boolean; revision: number; remaining: number }>(
           path,
           {
             answers: snapshot.answers,
@@ -496,6 +520,7 @@ function Session({
           return;
         }
         revision.current = result.revision;
+        addTime(result.remaining);
         saved.current = snapshot;
         persistAttemptDraft(attempt.id, snapshot, latest.current);
         if (latest.current === snapshot) {
@@ -523,7 +548,9 @@ function Session({
     return () => clearInterval(timer);
   }, [deadline]);
   useEffect(() => {
-    if (seconds === 0) send(true);
+    if (seconds) return;
+    api<{ remaining: number }>("attempts/" + attempt.id + "/time", undefined, "GET", AbortSignal.timeout(4000))
+      .then(({ remaining }) => (remaining > 5000 ? addTime(remaining) : send(true)), () => send(true));
   }, [seconds]);
   useEffect(() => {
     if (!attempt.trackFocus) return;
@@ -590,7 +617,7 @@ function Session({
           {attempt.trackFocus && <small>Leaving this page is recorded for your teacher.</small>}
         </div>
         <div className={"timer" + (seconds < 60 ? " last-minute" : "")} role="timer" aria-label={`${Math.floor(seconds / 60)} minutes ${seconds % 60} seconds left`}>
-          <Aperture size={62} blades={9} open={0.08 + 0.88 * Math.min(1, seconds / (entry.durationMinutes * 60))} />
+          <Aperture size={62} blades={9} open={0.08 + 0.88 * Math.min(1, seconds / ((entry.durationMinutes + entry.extraMinutes) * 60))} />
           <strong aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</strong>
           <span className="sr-only" aria-live="assertive">{seconds <= 300 && seconds > 290 ? "Five minutes left." : seconds <= 60 && seconds > 50 ? "One minute left." : ""}</span>
         </div>
@@ -778,7 +805,8 @@ export function Results({ teacher }: { teacher: boolean }) {
     ) || [];
   const matches = found.filter((r) => state === "all" || r.status === state);
   const subjects = [...new Set<string>((data ?? []).map((r) => r.subject).filter(Boolean))].sort();
-  const graded = matches.filter((r) => r.status === "Graded" && r.maximum > 0);
+  // An attempt that was taken again no longer counts.
+  const graded = matches.filter((r) => r.status === "Graded" && r.maximum > 0 && !r.replaced);
   const average = graded.length
     ? Math.round((graded.reduce((sum, r) => sum + r.score / r.maximum, 0) * 100) / graded.length)
     : null;
@@ -844,6 +872,7 @@ export function Results({ teacher }: { teacher: boolean }) {
               {r.subject && r.subject + ". "}Submitted {when(r.submittedAt)}
             </small>
           </div>
+          {r.replaced && <span className="pill warning">Earlier attempt</span>}
           <span className="pill">
             {r.status === "Graded" ? r.score + " / " + r.maximum : r.status}
           </span>
@@ -875,6 +904,9 @@ function Review({ item, teacher, back }: any) {
   const { data, error } = useData("submissions/" + item.id),
     [failure, fail] = useState("");
   const [checks, setChecks] = useState<Record<number, { passed: number; total: number }>>({});
+  const [parts, mark] = useState<Record<number, (number | "")[]>>({});
+  const partsOf = (q: any, i: number): (number | "")[] => parts[i] ?? q.guide.map((part: GuidePart) => part.earned ?? "");
+  const totalOf = (q: any, i: number) => partsOf(q, i).reduce<number>((sum, value) => sum + Number(value), 0);
   return (
     <form
       className="stack"
@@ -884,10 +916,11 @@ function Review({ item, teacher, back }: any) {
         try {
           await api("submissions/" + item.id + "/review", {
             points: data.map((q, i) =>
-              isAutomatic(q.type) ? q.earned : Number(f.get(String(i))),
+              isAutomatic(q.type) ? q.earned : q.guide ? totalOf(q, i) : Number(f.get(String(i))),
             ),
             feedback: f.get("feedback"),
             checks: data.map((_, i) => checks[i] ?? null),
+            guides: data.map((q, i) => (q.guide ? partsOf(q, i).map(Number) : null)),
           });
           back();
         } catch (e) {
@@ -940,7 +973,17 @@ function Review({ item, teacher, back }: any) {
                   : "Incorrect"}
             </small>
           )}
-          {teacher && !isAutomatic(q.type) ? (
+          {q.guide && (teacher ? (
+            <fieldset className="guide-marks">
+              <legend>Marks for each part</legend>
+              {q.guide.map((part: GuidePart, n: number) => (
+                <label key={n}>{part.name}, out of {part.points}
+                  <input type="number" min="0" max={part.points} required value={partsOf(q, i)[n]} onChange={(e) => mark({ ...parts, [i]: partsOf(q, i).map((value, k) => (k !== n ? value : e.target.value === "" ? "" : Number(e.target.value))) })} />
+                </label>
+              ))}
+            </fieldset>
+          ) : <ul className="plain-list">{q.guide.map((part: GuidePart, n: number) => <li key={n}><span>{part.name}</span><strong>{part.earned ?? "—"} / {part.points}</strong></li>)}</ul>)}
+          {teacher && !isAutomatic(q.type) && !q.guide ? (
             <label>
               Points out of {q.points}
               <input
@@ -954,7 +997,7 @@ function Review({ item, teacher, back }: any) {
             </label>
           ) : (
             <small>
-              {q.earned ?? "Pending"} / {q.points} points
+              {teacher && q.guide ? totalOf(q, i) : q.earned ?? "Pending"} / {q.points} points
             </small>
           )}
         </section>

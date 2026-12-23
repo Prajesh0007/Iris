@@ -129,6 +129,15 @@ export default function Administration({ user, signOut }: { user: User; signOut:
     });
   }
 
+  function handOver(account: Account) {
+    const email = window.prompt(`Who takes over ${account.name}’s classes, exams, interviews and shared work? Type another teacher’s email.`)?.trim();
+    if (!email) return;
+    void perform(async () => {
+      const { papers, items } = await api<{ papers: number; items: number }>(`admin/accounts/${account.id}/handover`, { email });
+      setNotice(`${email} now looks after ${papers} exams and interviews and ${items} other items.`);
+    });
+  }
+
   function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -230,6 +239,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
                         <button key={action} disabled={busy} className={action === "approve" ? "primary" : undefined} onClick={() => accountAction(account, action)} aria-label={`${actionLabels[action]} ${account.name}`}>{actionLabels[action]}</button>
                       ))}
                       {account.role !== "admin" && !account.suspended && <button disabled={busy} onClick={() => issueReset(account)} aria-label={`Create password link for ${account.name}`}><KeyRound aria-hidden="true" />Password link</button>}
+                      {account.role === "teacher" && <button disabled={busy} onClick={() => handOver(account)} aria-label={`Hand over ${account.name}’s work`}>Hand over work</button>}
                     </div></td>
                   </tr>;
                 })}</tbody>

@@ -1,3 +1,4 @@
+import { PhoneAlerts } from "./PhoneAlerts";
 import { PhotoField } from "./photos";
 import { useState } from "react";
 import { Laptop, Monitor, Moon, Smartphone, Sun } from "lucide-react";
@@ -88,6 +89,7 @@ export default function Account({ user }: { user: User }) {
         </fieldset>
         <GoogleLogin role={user.role} link complete={() => {}} />
       </section>
+      {user.role !== "admin" && <PhoneAlerts />}
       <ChangePassword changed={devices.reload} />
       <Devices {...devices} />
     </div>

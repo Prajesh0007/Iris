@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Camera, ClipboardList, Download, Pencil, Trash2 } from "lucide-react";
 import { api, useData, when } from "./api";
 import { Audience, localDate } from "./Composer";
+import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
 import { fileOrPhoto } from "./Library";
 import { Avatar } from "./photos";
@@ -166,6 +167,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
                 </div>
               ))}
               {!teacher && (!closed || task.allowLate) && <HandIn task={task} limit={limit} again={work.length > 0} saved={submissions.reload} />}
+              <Discussion topic="task" id={task.id} count={task.messages} />
             </article>
           );
         })}

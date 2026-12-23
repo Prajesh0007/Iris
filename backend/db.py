@@ -148,6 +148,8 @@ def migrate():
 class Database:
     def __init__(self, conn):
         self.conn = conn
+        # People to alert on their phones once this transaction is saved.
+        self.notified = set()
 
     def run(self, sql, *params):
         return self.conn.exec_driver_sql(sql, params)
@@ -171,7 +173,13 @@ async def slot():
 
 def transaction(_slot: Annotated[None, Depends(slot, scope="function")]):
     with engine.begin() as conn:
-        yield Database(conn)
+        db = Database(conn)
+        yield db
+    if db.notified:
+        # Imported here because push depends on this module.
+        import push
+
+        push.deliver(db.notified)
 
 
 DB = Annotated[Database, Depends(transaction, scope="function")]

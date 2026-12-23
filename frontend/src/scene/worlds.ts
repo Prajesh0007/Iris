@@ -150,6 +150,7 @@ function pageObject(kit: Kit, kind: Page, values: number[]) {
       said.position.set(.44, .92, .5);
       break;
     }
+    case "Grades":
     case "Results": {
       const tops = [.95, 1.5, 2.1];
       tops.forEach((height, n) => kit.block(object, .56, height, .56, -.82 + n * .82, height / 2, 0, [kit.mist, kit.haze, kit.accent][n], .09));
@@ -178,6 +179,7 @@ function pageObject(kit: Kit, kind: Page, values: number[]) {
     case "Account":
       shield(kit, object).position.y = 1.32;
       break;
+    case "Timetable":
     case "Calendar":
       calendar(kit, object).position.y = .98;
       break;

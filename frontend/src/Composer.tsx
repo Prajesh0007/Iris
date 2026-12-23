@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { api, useData } from "./api";
+import { useFeatures } from "./features";
 
 export function Audience({ value = "" }: { value?: string }) {
   const { data, error } = useData("classes");
@@ -30,11 +31,11 @@ export function Audience({ value = "" }: { value?: string }) {
 
 type QuestionKind = "mcq" | "exact" | "multiple" | "written" | "coding";
 export const questionTypes: Record<QuestionKind, string> = {
-  mcq: "Multiple choice · one correct",
-  exact: "Short answer · exact match",
-  multiple: "Multiple answer · select all that apply",
-  written: "Written · teacher review",
-  coding: "Code · teacher review",
+  mcq: "Multiple choice, one correct",
+  exact: "Short answer, exact match",
+  multiple: "Multiple answer, select all that apply",
+  written: "Written, marked by you",
+  coding: "Code, marked by you",
 };
 type DraftQuestion = {
   id: number;
@@ -62,7 +63,7 @@ const makeQuestion = (id: number, type: QuestionKind): DraftQuestion => ({
   scoring: "exact",
   penalty: 0,
 });
-function localDate(value?: string) {
+function localDate(value?: string | number | null) {
   if (!value) return "";
   const date = new Date(value);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
@@ -95,6 +96,8 @@ export function Composer({
   );
   const [nextId, setNextId] = useState(questions.length);
   const [busy, wait] = useState(false);
+  const upgraded = useFeatures();
+  const [removeCode, setRemoveCode] = useState(false);
   const [error, fail] = useState("");
   const [preview, showPreview] = useState<number | null>(null);
   const selectedPreview = questions.find((q) => q.id === preview);
@@ -149,6 +152,12 @@ export function Composer({
                 submitter?.value === "draft" ? "draft" : "published",
               passPercent: Number(f.get("pass")),
               shuffleQuestions: f.has("shuffle"),
+              closesAt: f.get("closes")
+                ? new Date(String(f.get("closes"))).toISOString()
+                : null,
+              holdResults: f.has("hold"),
+              trackFocus: f.has("focus"),
+              accessCode: removeCode ? "" : String(f.get("code") || "").trim() || null,
               questions: questions.map((q) => ({
                 type: q.type,
                 questionText: q.questionText,
@@ -236,7 +245,7 @@ export function Composer({
             />
           </label>
           <label>
-            Opens at · optional
+            Opens at (optional)
             <input
               name="start"
               type="datetime-local"
@@ -246,7 +255,7 @@ export function Composer({
         </div>
         <div className="split">
           <label>
-            Pass threshold (%)
+            Pass mark (%)
             <input
               name="pass"
               type="number"
@@ -266,6 +275,28 @@ export function Composer({
           </label>
         </div>
       </section>
+      {upgraded && (
+        <section className="panel stack">
+          <h2>Exam conditions</h2>
+          <div className="split">
+            <label>
+              Closes at (optional)
+              <input name="closes" type="datetime-local" defaultValue={localDate(initial?.closesAt)} />
+              <small>Nobody can start after this, and running attempts end.</small>
+            </label>
+            <label>
+              Access code (optional)
+              <input name="code" autoComplete="off" spellCheck={false} maxLength={40} disabled={removeCode} placeholder={initial?.hasAccessCode ? "Leave empty to keep the current code" : ""} />
+              <small>Students type this to start. Read it out when everyone is ready.</small>
+            </label>
+          </div>
+          {initial?.hasAccessCode && (
+            <label className="option"><input type="checkbox" checked={removeCode} onChange={(event) => setRemoveCode(event.target.checked)} />Remove the access code</label>
+          )}
+          <label className="option"><input type="checkbox" name="hold" defaultChecked={initial?.holdResults} />Hide scores until I release them</label>
+          <label className="option"><input type="checkbox" name="focus" defaultChecked={initial?.trackFocus} />Record when students leave the page, and tell them before they start</label>
+        </section>
+      )}
       {questions.map((q, i) => (
         <section className="panel stack author-question" key={q.id}>
           <div className="row">
@@ -515,7 +546,7 @@ export function Composer({
           Add question
         </button>
         <small>
-          {questions.length} questions ·{" "}
+          {questions.length} {questions.length === 1 ? "question" : "questions"},{" "}
           {questions.reduce((sum, q) => sum + q.points, 0)} points
         </small>
         <button type="submit" disabled={busy} value="draft">

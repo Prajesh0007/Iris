@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { Aperture } from "lucide-react";
 import { api } from "./api";
+import { Aperture, PasswordField } from "./ui";
 import "./administration.css";
 
 export default function InitialAdminSetup() {
@@ -32,9 +32,9 @@ export default function InitialAdminSetup() {
     }
   }
 
-  return <main className="admin-invitation-page">
-    <section className="admin-panel">
-      <Aperture size={36} aria-hidden="true" />
+  return <main className="solo-page">
+    <section className="panel stack">
+      <Aperture size={44} />
       <h1>Set up Iris administration</h1>
       {error && <p role="alert" className="admin-message">{error}</p>}
       {created ? <p role="status">Administrator account created. Sign in to continue.</p>
@@ -44,9 +44,9 @@ export default function InitialAdminSetup() {
           <p>Use the setup key stored in your deployment settings to create the first administrator.</p>
           <label>Full name<input name="name" autoComplete="name" required maxLength={200} /></label>
           <label>Email<input name="email" type="email" autoComplete="username" spellCheck={false} required maxLength={254} /></label>
-          <label>Password<input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={72} /></label>
+          <PasswordField name="password" label="Password" autoComplete="new-password" placeholder="At least 12 characters" />
           <label>Setup key<input name="setup_key" type="password" autoComplete="off" spellCheck={false} required minLength={32} maxLength={256} /></label>
-          <button className="admin-primary" disabled={busy}>{busy ? "Creating account…" : "Create administrator"}</button>
+          <button className="primary" disabled={busy}>{busy ? "Creating account…" : "Create administrator"}</button>
         </form>}
       <a href="/admin">Go to administrator sign in</a>
     </section>

@@ -258,16 +258,37 @@ def read_attempt_flags(db, attempt_id):
     )]
 
 
+def remove_keys(db, table, attempt_id, keys):
+    if keys:
+        marks = ",".join(["%s"] * len(keys))
+        db.run(f"DELETE FROM {table} WHERE attempt_id=%s AND question_key IN ({marks})", attempt_id, *keys)
+
+
 def replace_attempt_data(db, attempt, values, flags=None):
-    key, exam = attempt["id"],attempt["exam_id"]
-    db.run("DELETE FROM attempt_answers WHERE attempt_id=%s",key)
-    for question,response in values.items():
-        db.run("""INSERT INTO attempt_answers SELECT %s,%s,
-            (SELECT id FROM assessment_questions WHERE id=%s AND exam_id=%s),%s""",
-            key,question,question,exam,json.dumps(response))
+    """Store only what changed. Autosave runs while a student types, so each
+    save costs a few statements however many questions the exam has."""
+    key = attempt["id"]
+    known = {row["id"] for row in db.all(
+        "SELECT id FROM assessment_questions WHERE exam_id=%s", attempt["exam_id"]
+    )}
+    current = read_attempt_answers(db, key)
+    changed = [
+        (key, question, question if question in known else None, json.dumps(response))
+        for question, response in values.items()
+        if question not in current or current[question] != response or type(current[question]) is not type(response)
+    ]
+    remove_keys(db, "attempt_answers", key, [question for question in current if question not in values])
+    if changed:
+        db.conn.exec_driver_sql(
+            """INSERT INTO attempt_answers(attempt_id,question_key,question_id,response) VALUES(%s,%s,%s,%s)
+            ON DUPLICATE KEY UPDATE response=VALUES(response)""",
+            changed,
+        )
     if flags is not None:
-        db.run("DELETE FROM attempt_review_flags WHERE attempt_id=%s",key)
-        for question in sorted(set(flags)):
-            db.run("""INSERT INTO attempt_review_flags SELECT %s,%s,
-                (SELECT id FROM assessment_questions WHERE id=%s AND exam_id=%s)""",
-                key,question,question,exam)
+        marked, wanted = set(read_attempt_flags(db, key)), set(flags)
+        remove_keys(db, "attempt_review_flags", key, sorted(marked - wanted))
+        added = [(key, question, question if question in known else None) for question in sorted(wanted - marked)]
+        if added:
+            db.conn.exec_driver_sql(
+                "INSERT INTO attempt_review_flags(attempt_id,question_key,question_id) VALUES(%s,%s,%s)", added
+            )

@@ -98,7 +98,8 @@ class AccessControlTest(TestCase):
         token = "a" * 43
         password = "Test password for teacher!"
         data = access.AcceptInvite(email="teacher@example.org", name="Teacher", password=password, token=token)
-        self.db.one.side_effect = [{"id": "invite-id", "email": data.email, "created_by": "admin-id"}, None]
+        # The last lookup is the feature check: notifications are skipped before the upgrade.
+        self.db.one.side_effect = [{"id": "invite-id", "email": data.email, "created_by": "admin-id"}, None, None]
         result = access.accept(data, SimpleNamespace(), self.db)
         self.assertEqual(result, {"pending": True})
         lookup = self.db.one.call_args_list[0].args
@@ -141,7 +142,7 @@ class AccessControlTest(TestCase):
             with patch("administration.auth_limit"):
                 access.create_initial_admin(access.InitialAdmin(
                     setup_key="s" * 32, name="Owner", email="owner@example.org",
-                    password="A long example password!"), SimpleNamespace())
+                    password="A long example password!"), SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={}))
         self.assertEqual(failure.exception.status_code, 503)
 
     @patch("administration.env", return_value="s" * 32)

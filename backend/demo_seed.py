@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 
-from assessments import Exam, create, start, write
+from assessments import Exam, Start, create, start, write
 from campus import (
     Attachment,
     Event,
@@ -105,7 +105,7 @@ def seed(db):
             teacher,
             db,
         )
-    attempt = start(result["id"], student, db)
+    attempt = start(result["id"], Start(), student, db)
     ids = [q["id"] for q in attempt["questions"]]
     write(db, attempt["id"], student, dict(zip(ids, [0, "css", [0, 1]], strict=True)))
     create(

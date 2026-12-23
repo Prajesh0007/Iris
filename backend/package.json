@@ -18,7 +18,9 @@
     "test:overload": "node --test overload.test.mjs",
     "test:compatibility": "node --test compatibility.test.mjs",
     "test:administration": "node --test administration.integration.test.mjs",
-    "migrate": "node manage.mjs migrate"
+    "migrate": "node manage.mjs migrate",
+    "test:upgrade": "node --test campus-upgrade.test.mjs",
+    "test:campus": "node --test campus-features.test.mjs"
   },
   "devDependencies": {
     "dotenv": "^17.2.3",

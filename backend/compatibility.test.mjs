@@ -6,7 +6,7 @@ import { chromium, firefox, webkit } from "playwright-core";
 import { preview } from "../frontend/node_modules/vite/dist/node/index.js";
 import { startTestServer, pythonExecutable } from "./test-server.mjs";
 
-const sections=["Overview","Exams","Interviews","Results","Assignments","Library","Calendar","Notices","Classes","Attendance"];
+const sections=["Overview","Exams","Interviews","Results","Assignments","Library","Notebook","Calendar","Notices","Classes","Attendance"];
 const payload="<img src=x onerror=window.__irisSecurity=1>";
 const configurations=[
   ["Chromium",chromium,process.env.CHROMIUM_PATH,1440,"teacher"],
@@ -103,7 +103,9 @@ test("Production bundle compatibility, keyboard accessibility and local timings"
       assert.equal(await page.evaluate(()=>document.activeElement.id),"workspace-main");
 
       for(const section of sections){
-        await page.getByRole("navigation").getByRole("button",{name:section,exact:true}).click();
+        const link=page.getByRole("navigation").getByRole("button",{name:section,exact:true});
+        if(!(await link.isVisible()))await page.getByRole("button",{name:"More",exact:true}).click();
+        await link.click();
         await page.getByRole("heading",{name:section,exact:true}).waitFor();
         await page.waitForTimeout(220);
         assert.equal(await page.locator("[role=alert]").count(),0,name+" "+section);
@@ -128,7 +130,7 @@ test("Production bundle compatibility, keyboard accessibility and local timings"
       const reduced=await page.locator(".view-surface").evaluate(el=>getComputedStyle(el).animationName);
       assert.equal(reduced,"none");
       assert.deepEqual(errors,[]);
-      console.log(name+" metrics "+JSON.stringify(load)+"; contrast "+headingRatio+"/"+buttonRatio+"; 10 sections, keyboard focus, reduced motion, safe text rendering.");
+      console.log(name+" metrics "+JSON.stringify(load)+"; contrast "+headingRatio+"/"+buttonRatio+"; "+sections.length+" sections, keyboard focus, reduced motion, safe text rendering.");
     });
   }
 });

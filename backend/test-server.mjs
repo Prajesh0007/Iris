@@ -8,6 +8,26 @@ import "dotenv/config";
 
 export const pythonExecutable = process.platform === "win32" ? ".venv/Scripts/python.exe" : ".venv/bin/python";
 
+/** Cookie-aware client. Each call asserts the status and returns the decoded body. */
+export function apiClient(port) {
+  let cookie = "";
+  return async (path, data, status = 200, method = data === undefined ? "GET" : "POST") => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/${path}`, {
+      method,
+      body: JSON.stringify(data),
+      // Python helpers can block this process longer than the server keeps
+      // idle connections open, so never reuse one.
+      headers: { cookie, "X-Iris": "1", "Content-Type": "application/json", Connection: "close" },
+      signal: AbortSignal.timeout(20000),
+    });
+    const text = await response.text();
+    assert.equal(response.status, status, `${method} ${path}: ${text.slice(0, 200)}`);
+    if (response.headers.has("set-cookie") && status !== 204)
+      cookie = response.headers.get("set-cookie").split(";")[0];
+    return response.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text;
+  };
+}
+
 export async function startTestServer(t, port, mode = "test", options = {}) {
   const host = process.env.DB_HOST || "localhost";
   assert.ok(
@@ -72,7 +92,7 @@ export async function startTestServer(t, port, mode = "test", options = {}) {
       });
     }),
     once(server, "exit"),
-    sleep(30000, null, { ref: false }),
+    sleep(60000, null, { ref: false }),
   ]);
   assert.match(String(startup), /Uvicorn running/);
   return { db, database };

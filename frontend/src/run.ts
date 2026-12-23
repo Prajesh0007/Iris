@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { api, useData } from "./api";
 
 export const languages = { python: "Python", javascript: "JavaScript", java: "Java", cpp: "C++", c: "C" } as const;
@@ -6,9 +6,9 @@ export type Language = keyof typeof languages;
 export type Outcome = { output: string; error: string; seconds: number };
 export type CodeTest = { input: string; output: string; hidden?: boolean };
 
-/** The languages this Iris can run. C, C++ and Java need a compiler service. */
+/** The languages this Iris can run. Java needs a compiler service. */
 export function useLanguages() {
-  return useData<{ languages: Language[] }>("compiler").data?.languages ?? ["python", "javascript"];
+  return useData<{ languages: Language[] }>("compiler").data?.languages ?? ["python", "javascript", "c", "cpp"];
 }
 
 /** Spaces at line ends and a final blank line never decide a mark. */
@@ -44,17 +44,14 @@ function openFrame() {
   window.addEventListener("message", listen);
   document.body.append(frame);
   return {
-    async run(language: Language, code: string, input: string, started?: () => void) {
+    prepare: (language: Language, owner: string) => { ready.then(() => frame.contentWindow?.postMessage({ prepare: language, owner }, "*"), () => {}); },
+    async run(owner: string, language: Language, code: string, input: string, started?: () => void) {
       await ready;
       const id = ++next;
       return new Promise<Outcome>((settle) => {
         waiting.set(id, { settle, started });
-        frame.contentWindow!.postMessage({ id, language, code, input }, "*");
+        frame.contentWindow!.postMessage({ id, owner, language, code, input }, "*");
       });
-    },
-    close() {
-      window.removeEventListener("message", listen);
-      frame.remove();
     },
   };
 }
@@ -69,11 +66,22 @@ async function compile(language: Language, code: string, input: string): Promise
   throw Error("The compiler took too long. Try again.");
 }
 
-export function useRunner() {
-  const frame = useRef<ReturnType<typeof openFrame>>(undefined);
-  useEffect(() => () => { frame.current?.close(); frame.current = undefined; }, []);
-  return async (language: Language, code: string, input: string, started?: () => void) => {
-    if (language !== "python" && language !== "javascript") return compile(language, code, input);
-    return (frame.current ??= openFrame()).run(language, code, input, started);
+let shared: ReturnType<typeof openFrame> | undefined;
+/**
+ * One frame serves the whole page, so moving between questions doesn't load Python again.
+ * The owner is whose code it is: a different owner always gets a clean Python.
+ */
+export function useRunner(language: Language, owner = "me") {
+  const local = language !== "java";
+  useEffect(() => { if (local) (shared ??= openFrame()).prepare(language, owner); }, [language, owner]);
+  return async (code: string, input: string, started?: () => void) => {
+    if (!local) return compile(language, code, input);
+    try {
+      return await (shared ??= openFrame()).run(owner, language, code, input, started);
+    } catch (problem) {
+      // The frame never loaded. The next attempt starts a new one.
+      shared = undefined;
+      throw problem;
+    }
   };
 }

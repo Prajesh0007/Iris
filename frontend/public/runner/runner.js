@@ -1,8 +1,7 @@
 // Lives in a sandboxed frame with no origin of its own, so the programs it runs
 // cannot read Iris, its cookies or the page around it.
-const LIMIT = 10000;
+const LIMIT = 10000, BUILD = 60000;
 const base = new URL(".", location.href).href;
-let python;
 
 function start(language) {
   // A frame without an origin may only start a classic worker, which then loads the module itself.
@@ -20,38 +19,62 @@ function start(language) {
   return worker;
 }
 
-addEventListener("message", async (event) => {
-  if (event.source !== parent) return;
-  const { id, language, code, input } = event.data;
+// Python and the C compiler take a while to load, so their workers are kept.
+const kinds = { python: "python", c: "clang", cpp: "clang" };
+const kept = {};
+let owner;
+function workerFor(language) {
+  const kind = kinds[language];
+  return kind ? (kept[kind] ??= start(language)) : start(language);
+}
+function stop(worker) {
+  worker.terminate();
+  for (const kind in kept) if (kept[kind] === worker) delete kept[kind];
+}
+
+let queue = Promise.resolve();
+addEventListener("message", (event) => {
+  // One at a time, so a program never spends its ten seconds waiting for another.
+  if (event.source === parent) queue = queue.then(() => handle(event));
+});
+async function handle(event) {
+  const { id, language, code, input, prepare } = event.data;
+  // Whatever one student's Python changed must not reach the next student's program.
+  if (event.data.owner !== owner && kept.python) stop(kept.python);
+  owner = event.data.owner;
+  if (prepare) {
+    if (kinds[prepare]) {
+      const worker = workerFor(prepare);
+      worker.ready.catch(() => stop(worker));
+    }
+    return;
+  }
   const answer = (result) => parent.postMessage({ id, ...result }, "*");
-  // Python takes a few seconds to load, so its worker is kept. JavaScript starts fresh each time.
-  const worker = language === "python" ? (python ??= start(language)) : start(language);
-  const stop = () => {
-    worker.terminate();
-    if (worker === python) python = undefined;
-  };
+  const worker = workerFor(language);
   try {
     await worker.ready;
-    answer({ running: true });
-    const began = performance.now();
+    let began = performance.now();
     const result = await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        stop();
-        resolve({ output: "", error: `Stopped after ${LIMIT / 1000} seconds. Check for a loop that never ends.` });
-      }, LIMIT);
-      worker.addEventListener("message", function done({ data }) {
+      let timer = setTimeout(() => { stop(worker); resolve({ output: "", error: "Compiling took too long. Try again." }); }, BUILD);
+      worker.addEventListener("message", function listen({ data }) {
         if (data.id !== id) return;
         clearTimeout(timer);
-        worker.removeEventListener("message", done);
+        if (data.running) {
+          began = performance.now();
+          answer({ running: true });
+          timer = setTimeout(() => { stop(worker); resolve({ output: "", error: `Stopped after ${LIMIT / 1000} seconds. Check for a loop that never ends.` }); }, LIMIT);
+          return;
+        }
+        worker.removeEventListener("message", listen);
         resolve({ output: String(data.output), error: String(data.error) });
       });
       worker.postMessage({ id, language, code, input });
     });
     answer({ done: true, ...result, seconds: (performance.now() - began) / 1000 });
-    if (language !== "python") stop();
+    if (!kinds[language]) stop(worker);
   } catch (problem) {
-    stop();
+    stop(worker);
     answer({ done: true, output: "", error: String(problem.message ?? problem), seconds: 0 });
   }
-});
+}
 parent.postMessage({ loaded: true }, "*");

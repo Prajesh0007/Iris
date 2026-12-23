@@ -82,15 +82,15 @@ export function Verdicts({ list }: { list: Verdict[] }) {
 }
 
 /** Runs a program against tests, one after another. */
-export function useTests() {
-  const run = useRunner();
+export function useTests(language: Language, owner?: string) {
+  const run = useRunner(language, owner);
   const [state, set] = useState<{ busy: boolean; error?: string; list?: Verdict[] }>({ busy: false });
-  async function check(language: Language, code: string, tests: CodeTest[]) {
+  async function check(code: string, tests: CodeTest[]) {
     set({ busy: true });
     const list: Verdict[] = [];
     try {
       for (const test of tests) {
-        const result = await run(language, code, test.input);
+        const result = await run(code, test.input);
         list.push({ test, result, passed: passes(test, result) });
       }
       set({ busy: false, list });
@@ -101,8 +101,10 @@ export function useTests() {
 }
 
 /** Write, run and test a program. Used in exams, interviews and the teacher's own trial of a question. */
-export function Workbench({ language, code, change, label = "Your code", tests = [], hiddenTests = 0, starter, disabled, readOnly, rows }: {
+export function Workbench({ language, code, change, label = "Your code", tests = [], hiddenTests = 0, starter, disabled, readOnly, rows, owner }: {
   language: Language;
+  /** Whose code this is, when it belongs to someone else. */
+  owner?: string;
   code: string;
   change?: (code: string) => void;
   label?: string;
@@ -114,7 +116,7 @@ export function Workbench({ language, code, change, label = "Your code", tests =
   rows?: number;
 }) {
   const available = useLanguages().includes(language);
-  const checks = useTests();
+  const checks = useTests(language, owner);
   const [input, setInput] = useState(tests[0]?.input ?? "");
   const [running, setRunning] = useState("");
   const [result, setResult] = useState<Outcome>();
@@ -122,8 +124,8 @@ export function Workbench({ language, code, change, label = "Your code", tests =
   const busy = Boolean(running) || checks.busy;
   async function run() {
     checks.clear(); setResult(undefined); fail("");
-    setRunning(language === "python" ? "Loading Python…" : "Running…");
-    try { setResult(await checks.run(language, code, input, () => setRunning("Running…"))); }
+    setRunning(language === "python" ? "Loading Python…" : language === "javascript" ? "Running…" : language === "java" ? "Compiling…" : "Getting the compiler…");
+    try { setResult(await checks.run(code, input, () => setRunning("Running…"))); }
     catch (problem) { fail(problem.message); }
     finally { setRunning(""); }
   }
@@ -139,7 +141,7 @@ export function Workbench({ language, code, change, label = "Your code", tests =
         <label>Input for your program (optional)<textarea className="coding" rows={2} maxLength={4000} spellCheck={false} value={input} onChange={(event) => setInput(event.target.value)} /></label>
         <div className="tools">
           <button type="button" className="primary" disabled={busy || !code.trim()} onClick={() => void run()}>{running ? <CircleDashed className="turning" aria-hidden="true" /> : <Play aria-hidden="true" />}{running || "Run"}</button>
-          {tests.length > 0 && <button type="button" disabled={busy || !code.trim()} onClick={() => { setResult(undefined); fail(""); void checks.check(language, code, tests); }}><ListChecks aria-hidden="true" />{checks.busy ? "Testing…" : `Check ${tests.length} sample ${tests.length === 1 ? "test" : "tests"}`}</button>}
+          {tests.length > 0 && <button type="button" disabled={busy || !code.trim()} onClick={() => { setResult(undefined); fail(""); void checks.check(code, tests); }}><ListChecks aria-hidden="true" />{checks.busy ? "Testing…" : `Check ${tests.length} sample ${tests.length === 1 ? "test" : "tests"}`}</button>}
         </div>
       </>}
       {hiddenTests > 0 && <small>{hiddenTests} more {hiddenTests === 1 ? "test is" : "tests are"} run when your teacher marks this.</small>}

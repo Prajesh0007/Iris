@@ -5,13 +5,13 @@ import { randomUUID } from "node:crypto";
 import { apiClient, pythonExecutable, startTestServer } from "./test-server.mjs";
 
 const port = 3180;
-const tables = ["notebook_progress", "saved_resources", "resource_links", "notice_reads", "notice_details", "task_details", "attendance_topics", "class_details", "profile_photos", "live_interviews", "question_code", "notifications", "notebook_entries", "session_details", "password_resets", "exam_policies", "attempt_signals", "work_reviews"];
+const tables = ["record_owners", "notebook_progress", "saved_resources", "resource_links", "notice_reads", "notice_details", "task_details", "attendance_topics", "class_details", "profile_photos", "live_interviews", "question_code", "notifications", "notebook_entries", "session_details", "password_resets", "exam_policies", "attempt_signals", "work_reviews"];
 
 test("Release works before the database upgrade, and an administrator can apply it", async (t) => {
   const { db, database } = await startTestServer(t, port);
   // Recreate the state of a deployment whose database still has the previous schema.
   for (const table of tables) await db.query("DROP TABLE " + table);
-  await db.query("DELETE FROM schema_migrations WHERE version='2026-12-campus-v3'");
+  await db.query("DELETE FROM schema_migrations WHERE version='2026-12-campus-v4'");
 
   const password = randomUUID();
   const admin = apiClient(port), teacher = apiClient(port), student = apiClient(port);
@@ -121,7 +121,7 @@ test("Release works before the database upgrade, and an administrator can apply 
 
   await t.test("a serverless instance adds the tables and clears old sessions as it starts", async () => {
     for (const table of tables) await db.query("DROP TABLE " + table);
-    await db.query("DELETE FROM schema_migrations WHERE version='2026-12-campus-v3'");
+    await db.query("DELETE FROM schema_migrations WHERE version='2026-12-campus-v4'");
     await db.query("INSERT INTO sessions(digest,user_id,expires) SELECT REPEAT('0',64),id,'2020-01-01' FROM users LIMIT 1");
     const [before] = await db.query("SELECT COUNT(*) total FROM submissions");
     for (let start = 0; start < 2; start++)

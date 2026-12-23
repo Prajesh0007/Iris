@@ -83,12 +83,12 @@ test("Code questions, live interviews, photos and classroom details", async (t) 
     const { id } = await ana("compiler/run", { language: "java", code: "class Main {}", input: "hi" }, 201);
     assert.deepEqual(await ana("compiler/run/" + id), { done: false });
     assert.deepEqual(await ana("compiler/run/" + id), { done: true, output: "HI", error: "", seconds: 0.02 });
-    const failed = await ana("compiler/run", { language: "c", code: "broken" }, 201);
+    const failed = await ana("compiler/run", { language: "java", code: "broken" }, 201);
     await ana("compiler/run/" + failed.id);
     assert.equal((await ana("compiler/run/" + failed.id)).error, "line 1: error");
     await ana("compiler/run", { language: "python", code: "1" }, 400);
     await ana("compiler/run/..%2Fabout", undefined, 404);
-    await apiClient(port)("compiler/run", { language: "c", code: "x" }, 401);
+    await apiClient(port)("compiler/run", { language: "java", code: "x" }, 401);
   });
 
   await t.test("a live interview keeps private notes private and has one editor at a time", async () => {
@@ -222,6 +222,58 @@ test("Code questions, live interviews, photos and classroom details", async (t) 
     await ana(`task-submissions/${mine.id}/picture`);
     await ben(`task-submissions/${mine.id}/picture`, undefined, 404);
     await ana("tasks/" + saved.id, task, 403, "PUT");
+  });
+
+  await t.test("only the teacher who made something can change, delete or grade it", async () => {
+    const base = { classId, title: "Mine", description: "Text" };
+    await teacher("notices", { ...base, priority: "normal" }, 201);
+    await teacher("notes", { ...base, url: "https://example.org/mine" }, 201);
+    const task = { ...base, deadline: new Date(Date.now() + 600000).toISOString(), file: null };
+    await teacher("tasks", task, 201);
+    await teacher("academic-events", { title: "Mine", description: "", date: new Date().toISOString() }, 201);
+    const find = async (client, path) => (await client(path)).find((row) => (row.title ?? row.name) === (path === "classes" ? "Programming" : "Mine"));
+    for (const path of ["notices", "notes", "tasks", "academic-events", "classes"]) {
+      const row = await find(rival, path);
+      assert.equal(row.locked, true, path);
+      assert.equal((await find(teacher, path)).locked, false, path);
+      await rival(`${path}/${row.id}`, {}, 403, "DELETE");
+    }
+    await rival("notices/" + (await find(rival, "notices")).id, { ...base, priority: "normal" }, 403, "PUT");
+    const { id } = await find(teacher, "tasks");
+    await rival("tasks/" + id, task, 403, "PUT");
+    await rival("classes/" + classId, { name: "Taken", students: ["ben@example.org"] }, 403, "PUT");
+    await ana("task-submissions", { taskId: id, file: { filename: "a.txt", data: text("a") } }, 201);
+    const work = (await teacher("task-submissions")).find((row) => row.taskId === id);
+    await rival(`task-submissions/${work.id}/review`, { score: 1, maximum: 10 }, 403);
+    await teacher(`task-submissions/${work.id}/review`, { score: 9, maximum: 10 }, 204);
+    await rival("attendance", { classId, date: "2026-12-11", period: 1, present: [] }, 201);
+    // Suspending a teacher is how an administrator hands their items to the others.
+    await db.query("UPDATE users SET suspended=1 WHERE email='teach@example.org'");
+    assert.equal((await find(rival, "notices")).locked, false);
+    await rival("notices/" + (await find(rival, "notices")).id, {}, 204, "DELETE");
+    await db.query("UPDATE users SET suspended=0 WHERE email='teach@example.org'");
+    await teacher("auth/login", { email: "teach@example.org", password, role: "teacher" });
+  });
+
+  await t.test("a class can be deleted only while nothing depends on it", async () => {
+    const make = async () => (await teacher("classes", { name: "Mistake", students: ["ana@example.org"] }, 201)).id;
+    const used = await make(), empty = await make();
+    await teacher("notices", { title: "Uses it", description: "x", classId: used, priority: "normal" }, 201);
+    await teacher("classes/" + used, {}, 409, "DELETE");
+    await teacher("classes/" + classId, {}, 409, "DELETE");
+    await ana("classes/" + empty, {}, 403, "DELETE");
+    await teacher("classes/" + empty, {}, 204, "DELETE");
+    await teacher("classes/" + empty, {}, 404, "DELETE");
+  });
+
+  await t.test("hand-ins are limited and attendance can't be taken for a future day", async () => {
+    await teacher("tasks", { title: "Cap", description: "x", classId, deadline: new Date(Date.now() + 600000).toISOString(), file: null }, 201);
+    const { id } = (await ben("tasks")).find((row) => row.title === "Cap");
+    const work = { taskId: id, file: { filename: "a.txt", data: text("a") } };
+    for (let n = 0; n < 9; n++) await ben("task-submissions", work, 201);
+    const last = await Promise.allSettled([ben("task-submissions", work, 201), ben("task-submissions", work, 201)]);
+    assert.deepEqual(last.map((r) => r.status).sort(), ["fulfilled", "rejected"], "two at once can't pass the limit");
+    await teacher("attendance", { classId, date: "2099-01-01", period: 1, present: [] }, 400);
   });
 
   await t.test("notebook cards remember their subject and how practice went", async () => {

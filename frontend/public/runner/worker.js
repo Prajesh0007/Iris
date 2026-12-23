@@ -1,6 +1,6 @@
 // Runs one program at a time and reports what it printed.
 const LIMIT = 100000;
-let python;
+let python, clang;
 
 const HARNESS = `
 import io, sys, traceback
@@ -78,6 +78,11 @@ self.onmessage = async ({ data }) => {
   if (data.prepare) {
     try {
       if (data.prepare === "python") await (python ??= loadPython());
+      else if (data.prepare !== "javascript") {
+        // Compiling anything downloads the compiler, so the first real program doesn't wait for it on the clock.
+        const { program, error } = await (await (clang ??= import("./clang.js"))).compile("c", "int main(void) { return 0; }");
+        if (!program) throw Error(error);
+      }
       self.postMessage({ ready: true });
     } catch (problem) {
       setTimeout(() => { throw problem; });
@@ -86,10 +91,24 @@ self.onmessage = async ({ data }) => {
   }
   const { id, language, code, input } = data;
   let result;
-  if (language === "python") {
+  // Compiling has its own, longer limit. The program's time starts here.
+  const running = () => self.postMessage({ id, running: true });
+  if (language === "c" || language === "cpp") {
+    const { compile, execute } = await clang;
+    const built = await compile(language, code);
+    if (!built.program) result = ["", built.error];
+    else {
+      running();
+      result = await execute(built.program, input, LIMIT);
+    }
+  } else if (language === "python") {
+    running();
     const proxy = (await python)(code, input);
     result = proxy.toJs();
     proxy.destroy();
-  } else result = await runJavaScript(code, input);
+  } else {
+    running();
+    result = await runJavaScript(code, input);
+  }
   self.postMessage({ id, output: result[0], error: result[1] });
 };

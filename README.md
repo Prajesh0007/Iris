@@ -67,22 +67,26 @@ Teachers can also set exam conditions. All of them are optional.
 - **Notifications** tell students about new work, grades, released results and absences, and teachers about submissions. Open pages check for new ones every 45 seconds.
 - **Account** changes the password, lists signed-in devices, signs them out and sets the light or dark theme.
 
+Every teacher sees all classes and can take attendance. Only the teacher who created a class, notice, resource, assignment or event can change or delete it, and only they grade its work. Suspending that teacher opens their items to the others.
+
 These tools use tables that are added separately. See "Turning on the campus tools" in [ADMINISTRATION.md](ADMINISTRATION.md). Until then Iris keeps working and hides them.
 
 ### Code questions and the compiler
 
 A code question has a language, optional starting code and up to 20 tests. Students run their program as often as they like and check it against the sample tests. Hidden tests are never sent to students. They run when the teacher opens the answer and chooses **Run all tests**, so a student cannot fake a result, and the teacher still decides the marks.
 
-Python (Pyodide) and JavaScript run in the browser, in `frontend/public/runner`. The runner is a sandboxed frame without an origin: programs in it cannot read Iris, use the signed-in session or reach the internet, and they stop after 10 seconds. The policies for it are in `vercel.json` and `nginx.conf`.
+Python (Pyodide), JavaScript, C and C++ (Clang) run in the browser, in `frontend/public/runner`. The runner is a sandboxed frame without an origin: programs in it cannot read Iris, use the signed-in session or reach the internet, and they stop after 10 seconds. The policies for it are in `vercel.json` and `nginx.conf`.
 
-C, C++ and Java need a [Judge0](https://judge0.com) compiler service, hosted by you or bought. Student code in those languages is sent to it. Set these on the backend and redeploy:
+The first C or C++ program on a computer downloads the compiler, about 104 MB before compression. The browser then keeps it for a week. C++ programs can throw exceptions but not catch them, and very deep recursion stops earlier than on a desktop compiler.
+
+Java needs a [Judge0](https://judge0.com) compiler service, hosted by you or bought. Student code in Java is sent to it. Set these on the backend and redeploy:
 
 | Variable | Value |
 | --- | --- |
 | `JUDGE0_URL` | The service address, for example `https://judge0-ce.p.rapidapi.com` |
-| `JUDGE0_KEY` | Its key, stored as a secret |
+| `JUDGE0_KEY` | Its key, stored as a secret. Leave it out if the service has none |
 
-Until then, students can write and hand in those languages but not run them.
+Until then, students can write and hand in Java but not run it.
 
 ### Live interviews
 

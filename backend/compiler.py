@@ -1,4 +1,4 @@
-"""Compiles C, C++ and Java on a Judge0 server. Python and JavaScript run in the browser instead.
+"""Compiles Java on a Judge0 server. Every other language runs in the browser instead.
 
 The run is started and collected in two short requests, because waiting for a
 compiler in one would hold a database connection for its whole duration.
@@ -17,8 +17,7 @@ from db import Model, check, env
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/compiler")
-# Judge0's own numbers for GCC 9 and OpenJDK 13.
-LANGUAGES = {"c": 50, "cpp": 54, "java": 62}
+JAVA = 62  # Judge0's own number for OpenJDK 13.
 
 
 def enabled():
@@ -29,7 +28,7 @@ def call(method, path, **options):
     address = env("JUDGE0_URL").rstrip("/")
     key = env("JUDGE0_KEY") or ""
     host = urlsplit(address).hostname or ""
-    headers = {"X-RapidAPI-Key": key, "X-RapidAPI-Host": host} if host.endswith(".rapidapi.com") else {"X-Auth-Token": key}
+    headers = {} if not key else {"X-RapidAPI-Key": key, "X-RapidAPI-Host": host} if host.endswith(".rapidapi.com") else {"X-Auth-Token": key}
     try:
         reply = requests.request(method, address + path, headers=headers, timeout=8, **options)
         reply.raise_for_status()
@@ -41,22 +40,23 @@ def call(method, path, **options):
 
 @router.get("")
 def languages(user: User):
-    return {"languages": ["python", "javascript", *(LANGUAGES if enabled() else ())]}
+    return {"languages": ["python", "javascript", "c", "cpp", *(["java"] if enabled() else [])]}
 
 
 class Program(Model):
-    language: Literal["c", "cpp", "java"]
+    language: Literal["java"]
     code: str = Field(min_length=1, max_length=20000)
     input: str = Field(default="", max_length=4000)
 
 
 @router.post("/run", status_code=201)
 def start(data: Program, user: User):
-    check(enabled(), 503, "C, C++ and Java need a compiler service. Ask your administrator to set one up.")
-    auth_limit("compile", user["id"], 60, 300)
+    check(enabled(), 503, "Java needs a compiler service. Ask your administrator to set one up.")
+    # Marking runs every test of every student, one after another.
+    auth_limit("compile", user["id"], 60 if user["role"] == "student" else 600, 300)
     text = lambda value: b64encode(value.encode()).decode()  # noqa: E731
     reply = call("POST", "/submissions?base64_encoded=true&wait=false", json={
-        "language_id": LANGUAGES[data.language],
+        "language_id": JAVA,
         "source_code": text(data.code),
         "stdin": text(data.input),
         "cpu_time_limit": 5,

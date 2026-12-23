@@ -160,6 +160,8 @@ function StudentAttendance() {
   const total = tally(shown), rate = rateOf(total);
   const strictest = Math.max(...groups.map(([id]) => known.get(id)?.minimum ?? 75));
   const minimum = classId ? known.get(classId)?.minimum ?? 75 : strictest;
+  const only = classId || (groups.length === 1 ? groups[0][0] : "");
+  const hint = only && !over(only) ? advice(total, minimum) : "";
   const dates = [...new Set<string>(shown.map((entry) => entry.date))].sort();
   const span = range(dates, classes.data.filter((c) => shown.some((entry) => entry.classId === c.id)));
   // Days in a row without an absence, counting back from the latest one.
@@ -176,7 +178,7 @@ function StudentAttendance() {
           <h2>{term === "all" ? "Overall attendance" : term}{classId && ", " + known.get(classId)?.name}</h2>
           <StatusBar parts={parts(total)} />
           <p>{say(total)}, across {dates.length} {dates.length === 1 ? "day" : "days"}.</p>
-          {(classId || groups.length === 1) && !over(classId || groups[0][0]) && <p className={rate != null && rate < minimum ? "notice-line warn" : "notice-line"}>{advice(total, known.get(classId || groups[0][0])?.minimum ?? 75)}</p>}
+          {hint && <p className={rate != null && rate < minimum ? "notice-line warn" : "notice-line"}>{hint}</p>}
           {streak > 1 && <small className="timing"><Flame aria-hidden="true" />{streak} days in a row without an absence</small>}
         </div>
       </section>

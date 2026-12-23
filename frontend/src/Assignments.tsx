@@ -95,7 +95,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
   const late = (task: Row, work: Row) => Date.parse(work.submitted) > Date.parse(task.deadline);
   function state(task: Row) {
     const work = worksFor(task), closed = Date.parse(task.deadline) <= now;
-    if (teacher) return work.some((s) => s.score == null) ? "To grade" : closed ? "Closed" : "Open";
+    if (teacher) return !task.locked && work.some((s) => s.score == null) ? "To grade" : closed ? "Closed" : "Open";
     if (work.length) return work[0].score == null ? "Handed in" : "Graded";
     return closed && !task.allowLate ? "Missed" : "To do";
   }
@@ -114,11 +114,12 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
       })}
       keep={(row) => filter === "all" || state(row) === filter}
       filters={(rows) => {
+        const others = new Set(rows.filter((row) => row.locked).map((row) => row.id));
         const graded = (submissions.data ?? []).filter((s) => s.score != null && s.maximum);
         const average = graded.length ? Math.round((graded.reduce((sum, s) => sum + s.score / s.maximum, 0) * 100) / graded.length) : null;
         return <>
           <div className="stats">
-            {teacher ? <Stat label="Work to grade" value={(submissions.data ?? []).filter((s) => s.score == null).length} /> : <Stat label="Still to do" value={rows.filter((row) => state(row) === "To do").length} />}
+            {teacher ? <Stat label="Work to grade" value={(submissions.data ?? []).filter((s) => s.score == null && !others.has(s.taskId)).length} /> : <Stat label="Still to do" value={rows.filter((row) => state(row) === "To do").length} />}
             <Stat label={teacher ? "Pieces handed in" : "Handed in"} value={submissions.data?.length} />
             <Stat label="Average grade" value={average} suffix="%" />
           </div>
@@ -138,7 +139,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
               <div className="row">
                 <div><span className="subject">{kinds[task.kind]}, {task.maximum} {task.maximum === 1 ? "mark" : "marks"}</span><h2>{task.title}</h2></div>
                 <span className={"pill" + (current === "Missed" ? " danger" : current === "Graded" ? " good" : "")}>{current}</span>
-                {teacher && <span className="editor-tools">
+                {teacher && !task.locked && <span className="editor-tools">
                   {upgraded && <button className="icon-button" aria-label={"Edit " + task.title} onClick={() => edit(task)}><Pencil aria-hidden="true" /></button>}
                   {!work.length && <button className="icon-button" aria-label={"Delete " + task.title} onClick={() => remove(task, "Delete this assignment for everyone?")}><Trash2 aria-hidden="true" /></button>}
                 </span>}
@@ -161,7 +162,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
                   </div>
                   {picture("task-submissions", s)}
                   {!teacher && s.feedback && <p>{s.feedback}</p>}
-                  {teacher && upgraded && <Grade key={String(s.score) + s.feedback} work={s} maximum={task.maximum} saved={submissions.reload} />}
+                  {teacher && upgraded && !task.locked && <Grade key={String(s.score) + s.feedback} work={s} maximum={task.maximum} saved={submissions.reload} />}
                 </div>
               ))}
               {!teacher && (!closed || task.allowLate) && <HandIn task={task} limit={limit} again={work.length > 0} saved={submissions.reload} />}

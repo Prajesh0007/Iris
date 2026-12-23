@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
-from google_login import Credential, verify_claims
+from google_login import Credential, login, verify_claims
 
 
 class GoogleClaimsTest(TestCase):
@@ -46,3 +46,14 @@ class GoogleClaimsTest(TestCase):
                 verify_claims(self.data, self.request, self.db)
             self.assertEqual(failure.exception.status_code, 401)
         self.db.run.assert_not_called()
+
+    @patch("google_login.session", return_value={"user": "signed in"})
+    @patch("google_login.verify_claims", return_value=("123456", "t@example.org", "Teacher"))
+    def test_account_decides_the_role(self, _claims, _session):
+        account = {"id": "1", "email": "t@example.org", "name": "T", "approved": True, "suspended": False}
+        self.db.one.return_value = {**account, "role": "teacher"}
+        self.assertEqual(login(self.data, self.request, Mock(), self.db), {"user": "signed in"})
+        self.db.one.return_value = {**account, "role": "admin"}
+        with self.assertRaises(HTTPException) as failure:
+            login(self.data, self.request, Mock(), self.db)
+        self.assertEqual(failure.exception.status_code, 403)

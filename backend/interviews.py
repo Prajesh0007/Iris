@@ -106,7 +106,10 @@ def reschedule(key: str, data: Plan, user: Teacher, db: DB):
         language=%s,prompts=%s WHERE id=%s""",
         candidate["id"], *values(data), key,
     )
-    send(db, [candidate["id"]], "assessment", "Interview updated: " + data.title, when(data), "Interviews")
+    moved = candidate["id"] != current["candidate_id"]
+    if moved:
+        send(db, [current["candidate_id"]], "assessment", "Interview cancelled: " + current["title"], "", "Interviews")
+    send(db, [candidate["id"]], "assessment", ("Live interview: " if moved else "Interview updated: ") + data.title, when(data), "Interviews")
 
 
 @router.delete("/{key}", status_code=204)

@@ -123,7 +123,8 @@ def login(data: Credential, request: Request, response: Response, db: DB):
             name,
         )
         db.run("INSERT INTO google_identities VALUES(%s,%s)", subject, user["id"])
-    check(user["role"] == data.role, 403, "Choose the role assigned to this account.")
+    # As with a password, the account decides between student and teacher.
+    check(user["role"] != "admin", 403, "This is an administrator account. Sign in at /admin.")
     response.delete_cookie("iris_google_nonce", **cookie_options)
     check(not user.get("suspended"), 403, "Your account is suspended. Contact your administrator.")
     if not allowed(user):

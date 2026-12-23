@@ -276,6 +276,44 @@ test("Code questions, live interviews, photos and classroom details", async (t) 
     await teacher("attendance", { classId, date: "2099-01-01", period: 1, present: [] }, 400);
   });
 
+  await t.test("correcting an old roll keeps the marks of students who have left the class", async () => {
+    const { id } = await teacher("classes", { name: "Leavers", students: ["ana@example.org", "ben@example.org"] }, 201);
+    const roll = { classId: id, date: "2026-12-09", period: 1, present: ["ana@example.org", "ben@example.org"] };
+    await teacher("attendance", roll, 201);
+    await teacher("classes/" + id, { name: "Leavers", students: ["ana@example.org"] }, 200, "PUT");
+    await teacher("attendance", { ...roll, present: [], late: ["ana@example.org"] }, 201);
+    const { statuses } = await teacher(`attendance/roll?classId=${id}&date=2026-12-09&period=1`);
+    assert.deepEqual(statuses, { "ana@example.org": "Late", "ben@example.org": "Present" });
+  });
+
+  await t.test("a partly right answer never costs marks, a wrong one does", async () => {
+    const question = { type: "multiple", questionText: "Pick three", points: 1, options: ["a", "b", "c", "d"], correctOptionIndexes: [0, 1, 2], scoring: "partial", penalty: 1 };
+    const { id } = await teacher("exams", { title: "Partial", subject: "Marks", kind: "exam", durationMinutes: 10, startTime: null, classId: null, questions: [question] }, 201);
+    for (const [client, picked, earned] of [[ana, [0], 0], [ben, [0, 3], -1]]) {
+      const attempt = await client(`exams/${id}/start`, {});
+      await client(`attempts/${attempt.id}/submit`, { answers: { [attempt.questions[0].id]: picked } });
+      assert.equal((await client("submissions/" + attempt.id))[0].earned, earned);
+    }
+  });
+
+  await t.test("a student who leaves an exam is recorded even if they never come back", async () => {
+    const { id } = await teacher("exams", { title: "Watched", subject: "Focus", kind: "exam", durationMinutes: 10, startTime: null, classId: null, trackFocus: true, questions: [{ type: "written", questionText: "Why", points: 1 }] }, 201);
+    const attempt = await ana(`exams/${id}/start`, {});
+    await ana(`attempts/${attempt.id}/departure`, { seconds: 0 }, 204);
+    const seen = async () => { const [row] = await teacher(`exams/${id}/progress`); return [row.departures, row.awaySeconds]; };
+    assert.deepEqual(await seen(), [1, 0]);
+    await ana(`attempts/${attempt.id}/departure`, { seconds: 30, returned: true }, 204);
+    assert.deepEqual(await seen(), [1, 30], "coming back adds the time, not another departure");
+  });
+
+  await t.test("moving a live interview to another student tells the first one", async () => {
+    const plan = { title: "Moved round", role: "Engineer", candidate: "ana@example.org", startsAt: new Date(Date.now() + 3600000).toISOString(), minutes: 30, prompts: ["Hello"] };
+    const { id } = await teacher("live", plan, 201);
+    await teacher("live/" + id, { ...plan, candidate: "ben@example.org" }, 204, "PUT");
+    assert.equal((await ana("notifications")).items[0].title, "Interview cancelled: Moved round");
+    assert.equal((await ben("notifications")).items[0].title, "Live interview: Moved round");
+  });
+
   await t.test("notebook cards remember their subject and how practice went", async () => {
     const { id } = await ana("notebook", { title: "Stack?", body: "Last in, first out", subject: "Data structures" }, 201);
     await ana(`notebook/${id}/recall`, { known: false }, 204);

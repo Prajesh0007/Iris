@@ -84,9 +84,8 @@ cd ..
 
 echo "🌐 [6/7] Deploying frontend static assets to Nginx..."
 sudo install -d -m 0755 /var/www/iris
-sudo cp -r frontend/dist/assets /var/www/iris/
-sudo install -m 0644 frontend/dist/sw.js /var/www/iris/sw.js
-sudo install -m 0644 frontend/dist/index.html /var/www/iris/index.html
+sudo cp -r frontend/dist/. /var/www/iris/
+sudo chmod -R a+rX /var/www/iris
 
 echo "🔧 Configuring Nginx..."
 sudo cp nginx.conf /etc/nginx/sites-available/default

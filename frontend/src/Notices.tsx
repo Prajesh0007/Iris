@@ -58,7 +58,11 @@ export default function Notices({ teacher }: { teacher: boolean }) {
   useEffect(() => {
     if (teacher) return;
     const timer = setInterval(() => {
-      const ids = pending.current.filter((id) => !reported.current.has(id)).slice(0, 200);
+      const onScreen = (id: string) => {
+        const box = document.getElementById("notice-" + id)?.getBoundingClientRect();
+        return Boolean(box && box.top < innerHeight && box.bottom > 0);
+      };
+      const ids = pending.current.filter((id) => !reported.current.has(id) && onScreen(id)).slice(0, 200);
       if (!ids.length || document.hidden) return;
       ids.forEach((id) => reported.current.add(id));
       setFresh((current) => [...current, ...ids]);
@@ -93,7 +97,7 @@ export default function Notices({ teacher }: { teacher: boolean }) {
       ]} />}
     >
       {(rows, { remove, edit }) => rows.map((row) => (
-        <article className={"panel stack notice priority-" + row.priority} key={row.id}>
+        <article id={"notice-" + row.id} className={"panel stack notice priority-" + row.priority} key={row.id}>
           <div className="row">
             <h2>{row.pinned && <Pin aria-label="Pinned" />}{row.title}</h2>
             {unread(row) && <span className="pill good">New</span>}

@@ -22,11 +22,10 @@ test("Student and teacher workflows in Chromium", async (t) => {
   const settings = { host: "127.0.0.1", port: 5184, strictPort: true };
   let vite;
   if (productionBundle) {
-    const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
-    const headers = Object.fromEntries(config.services.frontend.headers[0].headers.map(({key,value}) => [key,value]));
+    // The preview applies the deployment's own header rules, from vercel.json.
     vite = await preview({
       root: "../frontend",
-      preview: { ...settings, headers },
+      preview: settings,
       logLevel: "error",
     });
     t.after(() => vite.close());
@@ -209,13 +208,22 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.see("8 / 10");
   await student.see("Clear working");
   await student.open("Attendance");
-  await student.page.locator("td .pill").getByText("Present", { exact: true }).waitFor();
+  // The calendar has one marked day, already open, and says what it means without relying on colour.
+  await student.page.getByRole("button", { name: /January 1, 2026: 1 present/ }).click();
+  await student.page.locator(".periods li").getByText("Lab", { exact: true }).waitFor();
+  await student.page.getByRole("img", { name: "Overall attendance 100%" }).waitFor();
   await student.fit();
+  await click("Attendance");
+  await page.locator(".sheet").getByText("Present", { exact: true }).waitFor();
+  await page.locator("td").getByRole("button", { name: /student/ }).click();
+  await page.getByRole("dialog").getByText("Period 2").waitFor();
+  await click("Close");
   for (const kind of ["interview", "exam"]) {
     const exam = kind === "exam";
     const name = exam ? "Exams" : "Interviews";
     await click(name);
     await click("New " + kind);
+    if (!exam) await page.getByRole("button", { name: /^Written interview/ }).click();
     await fill("title", "Test " + kind);
     await fill("subject", "Algorithms");
     await page.selectOption("[name=classId]", { label: "Lab" });
@@ -328,8 +336,68 @@ test("Student and teacher workflows in Chromium", async (t) => {
       await student.see("4 / 5");
     }
   }
+  // A coding exam: written with a hidden test, solved in the compiler, then marked by running every test.
   await click("Exams");
-  await click("Manage");
+  await click("New exam");
+  await fill("title", "Practical");
+  await fill("subject", "Python");
+  await page.selectOption("[name=classId]", { label: "Lab" });
+  await page.locator(".author-question select").first().selectOption("coding");
+  await fill("prompt0", "Double the number.");
+  for (const [n, input, output] of [[1, "2", "4"], [2, "-3", "-6"]]) {
+    await click("Add test");
+    await page.getByLabel("Input " + n, { exact: true }).fill(input);
+    await page.getByLabel("Expected output " + n, { exact: true }).fill(output);
+  }
+  assert.ok(await page.getByRole("checkbox", { name: "Hidden" }).nth(1).isChecked(), "later tests start hidden");
+  await click("Publish exam");
+  await teacher.see("Practical");
+  await student.open("Exams");
+  await student.page.locator(".exam-card", { hasText: "Practical" }).getByRole("button").click();
+  await student.click("Start exam");
+  await student.page.getByLabel("Your code").fill("print(abs(int(input())) * 2)");
+  await student.click("Check 1 sample test");
+  await student.page.getByText("1 of 1 tests passed").waitFor({ timeout: 60000 });
+  await student.see("Saved");
+  await student.fit();
+  await student.click("Submit exam");
+  await click("Results");
+  await page.locator(".record", { hasText: "Practical" }).click();
+  await click("Run all 2 tests");
+  await page.getByText("1 of 2 tests passed").waitFor({ timeout: 60000 });
+  assert.equal(await page.locator("[name='0']").inputValue(), "3", "marks start from the share of tests passed");
+  await fill("feedback", "Check negative numbers");
+  await click("Publish feedback");
+  await student.open("Results");
+  await student.page.locator(".record", { hasText: "Practical" }).click();
+  await student.see("1 of 2 tests passed");
+
+  // A live interview: both people in one room, with code typed by the student reaching the teacher.
+  await click("Interviews");
+  await click("New interview");
+  await page.getByRole("button", { name: /^Live interview/ }).click();
+  await fill("title", "Mock round");
+  await fill("role", "Developer");
+  await page.selectOption("[name=candidate]", email);
+  await fill("startsAt", future);
+  await page.selectOption("[name=language]", "python");
+  await page.getByRole("textbox", { name: "Question 1", exact: true }).fill("Print a greeting");
+  await click("Schedule interview");
+  await click("Open room");
+  await student.open("Interviews");
+  await student.click("Open room");
+  await click("Start interview");
+  await student.see("Print a greeting");
+  await student.page.getByLabel("Shared code").fill("print('hello')");
+  await page.waitForFunction(() => document.querySelector(".code-editor textarea")?.value === "print('hello')");
+  await student.fit();
+  for (const group of await page.locator(".segmented").all()) await group.getByText("4", { exact: true }).click();
+  await fill("feedback", "Well explained");
+  await click("End interview");
+  await student.see("Well explained");
+
+  await teacher.open("Exams");
+  await page.locator(".exam-card", { hasText: "Test exam" }).getByRole("button").click();
   await click("Scores and questions");
   await teacher.see("How scores are spread");
   await teacher.see("Pass mark 60%");
@@ -348,7 +416,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.fit();
   // The browser's own back button moves between pages.
   await student.page.goBack();
-  await student.page.getByRole("heading", { name: "Results", exact: true }).waitFor();
+  await student.page.getByRole("heading", { name: "Interviews", exact: true }).waitFor();
   await student.page.getByRole("button", { name: /^Notifications, \d+ unread$/ }).click();
   await student.click("Mark all as read");
   await student.page.getByRole("button", { name: "Notifications, none unread" }).waitFor();

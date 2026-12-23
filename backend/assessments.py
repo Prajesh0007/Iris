@@ -30,6 +30,12 @@ def now():
     return time.time_ns() // 1000000
 
 
+class CodeTest(Model):
+    input: str = Field(default="", max_length=4000)
+    output: str = Field(max_length=4000)
+    hidden: bool = False
+
+
 class Question(Model):
     type: Literal["mcq", "multiple", "exact", "written", "coding"]
     questionText: str = Field(min_length=1, max_length=5000)
@@ -45,9 +51,15 @@ class Question(Model):
     category: str = Field(default="", max_length=120)
     scoring: Literal["exact", "partial"] = "exact"
     penalty: StrictInt = Field(default=0, ge=0, le=100)
+    # Code questions only. Without a language the answer is plain text, as in older exams.
+    language: Literal["python", "javascript", "java", "cpp", "c"] | None = None
+    starter: str = Field(default="", max_length=12000)
+    tests: list[CodeTest] = Field(default=[], max_length=20)
 
     @model_validator(mode="after")
     def validate_options(self):
+        if (self.type != "coding" or not self.language) and (self.language or self.starter or self.tests):
+            raise ValueError("Only code questions with a language can have starter code or tests.")
         if not self.questionText.strip():
             raise ValueError("Provide a prompt")
         if (self.type == "exact") != (self.exactAnswer is not None):
@@ -174,7 +186,9 @@ def validate_class(db, class_id):
 
 
 def save_questions(db, exam_id, questions):
-    rows, options, keys, correct = [], [], [], []
+    rows, options, keys, correct, code = [], [], [], [], []
+    if any(question.language for question in questions):
+        features.require(db)
     for position, question in enumerate(questions):
         key = uid()
         rows.append(
@@ -192,6 +206,8 @@ def save_questions(db, exam_id, questions):
             )
         )
         options += [(key, index, label) for index, label in enumerate(question.options or [])]
+        if question.language:
+            code.append((key, question.language, question.starter, dumps([test.model_dump() for test in question.tests])))
         if question.type in ("mcq", "multiple", "exact"):
             indexes = (
                 [question.correctOptionIndex]
@@ -211,6 +227,7 @@ def save_questions(db, exam_id, questions):
         ("INSERT INTO assessment_options(question_id,position,label) VALUES(%s,%s,%s)", options),
         ("INSERT INTO assessment_answer_keys(question_id,option_indexes,exact_text) VALUES(%s,%s,%s)", keys),
         ("INSERT INTO assessment_correct_options(question_id,position) VALUES(%s,%s)", correct),
+        ("INSERT INTO question_code(question_id,language,starter,tests) VALUES(%s,%s,%s,%s)", code),
     ):
         if values:
             db.conn.exec_driver_sql(sql, values)
@@ -242,7 +259,18 @@ def read_questions(db, exam):
         WHERE q.exam_id=%s ORDER BY c.question_id,c.position""", exam["id"]
     ):
         correct.setdefault(choice["question_id"], []).append(choice["position"])
+    code = {
+        row["question_id"]: row
+        for row in db.all(
+            """SELECT c.question_id,c.language,c.starter,c.tests FROM question_code c
+            JOIN assessment_questions q ON q.id=c.question_id WHERE q.exam_id=%s""",
+            exam["id"],
+        )
+    } if any(row["type"] == "coding" for row in rows) and features.ready(db) else {}
     for row in rows:
+        if row["id"] in code:
+            extra = code[row["id"]]
+            row.update(language=extra["language"], starter=extra["starter"], tests=parse(extra["tests"]))
         row.pop("option_indexes")
         exact = row.pop("exact_text")
         indexes = correct.get(row["id"], [])
@@ -485,7 +513,12 @@ def start(key: str, data: Start, user: Student, db: DB):
         "Attempt closed. Refresh results shortly.",
     )
     questions = [
-        {k: q[k] for k in ("id", "type", "questionText", "points", "options") if k in q}
+        {k: q[k] for k in ("id", "type", "questionText", "points", "options", "language", "starter") if k in q}
+        # Students see the sample tests and only how many others there are.
+        | ({
+            "tests": [test for test in q["tests"] if not test["hidden"]],
+            "hiddenTests": sum(test["hidden"] for test in q["tests"]),
+        } if q.get("language") else {})
         for q in read_questions(db, exam)
     ]
     if exam["shuffle_questions"]:
@@ -624,6 +657,7 @@ def write(
                 "points": q["points"],
                 "earned": earned,
                 "correct": correct,
+                **({"language": q["language"], "tests": q["tests"]} if q.get("language") else {}),
             }
         )
     status = "Pending review" if any(q["earned"] is None for q in details) else "Graded"
@@ -709,7 +743,7 @@ def results(user: User, db: DB):
     held = "COALESCE(p.held AND p.released_at IS NULL,0)" if policies else "0"
     join = "LEFT JOIN exam_policies p ON p.exam_id=e.id" if policies else ""
     rows = db.all(
-        f"""SELECT s.id,s.exam_id examId,exam_title title,e.kind,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent,{held} held
+        f"""SELECT s.id,s.exam_id examId,exam_title title,e.kind,e.subject,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent,{held} held
     FROM submissions s JOIN exams e ON e.id=s.exam_id {join} WHERE {scope} ORDER BY submitted_at DESC""",
         value,
     )
@@ -729,14 +763,25 @@ def detail(key: str, user: User, db: DB):
         value,
     )
     check(row, 404)
+    answers = parse(row["answers"])
     if user["role"] == "student":
         policy = read_policy(db, row["exam_id"])
         check(not policy["held"] or policy["released_at"], 403, "Your teacher has not released these results yet.")
-    return parse(row["answers"])
+        for answer in answers:
+            # Hidden tests may be used again, so they stay with the teacher.
+            answer.pop("tests", None)
+    return answers
+
+
+class Checks(Model):
+    passed: StrictInt = Field(ge=0, le=20)
+    total: StrictInt = Field(ge=1, le=20)
 
 
 class Review(Model):
     points: list[StrictInt]
+    # Test results from the teacher's own run, shown to the student with the marks.
+    checks: list[Checks | None] = Field(default=[], max_length=50)
     feedback: str = Field(min_length=1, max_length=5000)
 
 
@@ -750,6 +795,10 @@ def review(key: str, data: Review, user: Teacher, db: DB):
         else:
             check(0 <= p <= q["points"])
         q["earned"] = p
+    for q, result in zip(answers, data.checks):
+        if result and q.get("language"):
+            check(result.passed <= result.total)
+            q["passed"], q["total"] = result.passed, result.total
     db.run(
         "UPDATE submissions SET answers=%s,score=%s,feedback=%s,status='Graded' WHERE id=%s",
         dumps(answers),

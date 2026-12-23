@@ -3,7 +3,7 @@ import { Bell, CalendarDays, CheckCheck, ClipboardList, FileText, GraduationCap,
 import type { LucideIcon } from "lucide-react";
 import { api, when } from "./api";
 import { pages, type Page } from "./pages";
-import { Empty, Loading } from "./ui";
+import { Chips, Empty, Loading } from "./ui";
 
 type Item = { id: string; kind: string; title: string; body: string; link: string; createdAt: string; read: boolean };
 export type Inbox = { available: boolean; unread: number; items: Item[] };
@@ -113,9 +113,12 @@ export function NotificationBell({ controls, go }: { controls: Controls; go: (pa
   );
 }
 
+const kindNames = { assessment: "Exams and interviews", result: "Results", assignment: "Assignments", attendance: "Attendance", notice: "Notices", resource: "Library", review: "To mark", announcement: "Announcements", account: "Accounts" };
+
 export default function NotificationCentre({ controls, go }: { controls: Controls; go: (page: Page) => void }) {
   const { inbox, error } = controls;
   const [failure, fail] = useState("");
+  const [kind, choose] = useState("all");
   const run = (task: Promise<void>) => { fail(""); task.catch((problem) => fail(problem.message)); };
   if (!inbox) return error ? <div role="alert">{error}</div> : <Loading />;
   if (!inbox.available) return <Empty title="Notifications aren’t switched on yet">An Iris administrator needs to apply the latest database update.</Empty>;
@@ -128,7 +131,11 @@ export default function NotificationCentre({ controls, go }: { controls: Control
           <button disabled={inbox.unread === inbox.items.length} onClick={() => run(controls.clear())}>Clear read notifications</button>
         </div>
       )}
-      {inbox.items.length ? <section className="panel"><List items={inbox.items} read={controls.read} go={go} /></section>
+      {inbox.items.length > 0 && <Chips label="Filter notifications" value={kind} choose={choose} options={[
+        { value: "all", name: "All", count: inbox.items.length }, { value: "unread", name: "Unread", count: inbox.items.filter((item) => !item.read).length },
+        ...Object.entries(kindNames).map(([value, name]) => ({ value, name, count: inbox.items.filter((item) => item.kind === value).length })).filter((option) => option.count || option.value === kind),
+      ]} />}
+      {inbox.items.length ? <section className="panel"><List items={inbox.items.filter((item) => kind === "all" || (kind === "unread" ? !item.read : item.kind === kind))} read={controls.read} go={go} /></section>
         : <Empty Icon={Bell} title="You’re up to date">New exams, grades and notices will appear here.</Empty>}
     </div>
   );

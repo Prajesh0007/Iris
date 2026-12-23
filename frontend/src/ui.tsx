@@ -1,5 +1,5 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState, useId } from "react";
-import type { CSSProperties, PointerEvent, ReactNode } from "react";
+import type { ChangeEvent, CSSProperties, PointerEvent, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import CountUp from "./vendor/react-bits/CountUp";
 
@@ -88,6 +88,39 @@ export function Empty({ Icon, title, children }: { Icon?: LucideIcon; title: str
       {Icon ? <Icon aria-hidden="true" /> : <Aperture size={44} open={0.12} />}
       <h2>{title}</h2>
       {children && <p>{children}</p>}
+    </div>
+  );
+}
+
+/** One labelled group of settings: what it is on the left, the fields on the right. */
+export function Section({ id, title, about, children }: { id?: string; title: string; about?: string; children: ReactNode }) {
+  return (
+    <section className="panel form-section" id={id}>
+      <div><h2>{title}</h2>{about && <p>{about}</p>}</div>
+      <div className="stack">{children}</div>
+    </section>
+  );
+}
+
+/** A setting that is on or off, with what it does written beside it. */
+export function Switch({ name, title, children, ...rest }: { name?: string; title: string; children?: ReactNode; defaultChecked?: boolean; checked?: boolean; onChange?: (event: ChangeEvent<HTMLInputElement>) => void }) {
+  return (
+    <label className="option switch-row">
+      <span>{title}{children && <small>{children}</small>}</span>
+      <input type="checkbox" role="switch" name={name} {...rest} />
+    </label>
+  );
+}
+
+/** Filters shown as buttons, each with how many records it would show. */
+export function Chips<T extends string>({ label, value, choose, options }: { label: string; value: T; choose: (value: T) => void; options: { value: T; name: string; count?: number }[] }) {
+  return (
+    <div className="chips" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => choose(option.value)}>
+          {option.name}{option.count !== undefined && <span>{option.count}</span>}
+        </button>
+      ))}
     </div>
   );
 }

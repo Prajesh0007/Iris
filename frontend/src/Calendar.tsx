@@ -1,15 +1,29 @@
 import { useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, ClipboardList, FileText, Plus, Trash2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Download, FileText, Plus, Trash2, Video } from "lucide-react";
 import { api, useData, when } from "./api";
-import { Empty, Loading, until, useNow } from "./ui";
+import { useFeatures } from "./features";
+import { Chips, Empty, Loading, until, useNow } from "./ui";
 
-type Item = { id: string; title: string; description?: string; at: Date; kind: "event" | "deadline" | "exam" };
-const names = { event: "Event", deadline: "Assignment due", exam: "Opens" };
-const icons = { event: CalendarDays, deadline: ClipboardList, exam: FileText };
+type Item = { id: string; title: string; description?: string; at: Date; kind: "event" | "deadline" | "exam" | "live"; minutes?: number };
+const names = { event: "Event", deadline: "Assignment due", exam: "Opens", live: "Live interview" };
+const icons = { event: CalendarDays, deadline: ClipboardList, exam: FileText, live: Video };
+/** The standard calendar file, so everything here can be added to a phone. */
+function calendarFile(items: Item[]) {
+  const stamp = (date: Date) => date.toISOString().replace(/[-:]|\.\d{3}/g, "");
+  const text = (value: string) => value.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Iris//EN", ...items.flatMap((item) => ["BEGIN:VEVENT", `UID:${item.kind}-${item.id}@iris`, "DTSTAMP:" + stamp(new Date()), "DTSTART:" + stamp(item.at), "DTEND:" + stamp(new Date(item.at.getTime() + (item.minutes ?? 30) * 60000)), "SUMMARY:" + text(names[item.kind] + ": " + item.title), ...(item.description ? ["DESCRIPTION:" + text(item.description)] : []), "END:VEVENT"]), "END:VCALENDAR"];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/calendar" }));
+  link.download = "Iris calendar.ics";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
 const key = (date: Date) => date.getFullYear() + "-" + date.getMonth() + "-" + date.getDate();
 
 export default function Calendar({ teacher }: { teacher: boolean }) {
   const events = useData("academic-events"), tasks = useData("tasks"), exams = useData("exams");
+  const live = useData(useFeatures() ? "live" : "");
+  const [shownKind, show] = useState<"all" | Item["kind"]>("all");
   const now = useNow();
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selected, select] = useState<Date>();
@@ -17,11 +31,13 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
   const [busy, wait] = useState(false);
   const [failure, fail] = useState("");
   const error = events.error || tasks.error || exams.error || failure;
-  const items: Item[] = [
+  const everything: Item[] = [
+    ...(live.data ?? []).filter((e) => e.state !== "ended").map((e) => ({ id: e.id, title: e.title, at: new Date(e.startsAt), kind: "live" as const, minutes: e.minutes })),
     ...(events.data ?? []).map((e) => ({ id: e.id, title: e.title, description: e.description, at: new Date(e.date), kind: "event" as const })),
     ...(tasks.data ?? []).map((t) => ({ id: t.id, title: t.title, at: new Date(t.deadline), kind: "deadline" as const })),
     ...(exams.data ?? []).filter((e) => e.startTime && e.publicationState === "published").map((e) => ({ id: e.id, title: e.title, at: new Date(e.startTime), kind: "exam" as const })),
   ].filter((item) => !Number.isNaN(item.at.getTime())).sort((a, b) => a.at.getTime() - b.at.getTime());
+  const items = everything.filter((item) => shownKind === "all" || item.kind === shownKind);
   const byDay = new Map<string, Item[]>();
   for (const item of items) byDay.set(key(item.at), [...(byDay.get(key(item.at)) ?? []), item]);
   // Weeks start on Monday.
@@ -33,7 +49,11 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
   const turn = (step: number) => { select(undefined); setMonth(new Date(month.getFullYear(), month.getMonth() + step, 1)); };
   return (
     <div className="stack">
-      {teacher && <div className="tools"><button className={adding ? "" : "primary"} onClick={() => { add(!adding); fail(""); }}>{adding ? "Cancel" : <><Plus />Add event</>}</button></div>}
+      <div className="tools">
+        <Chips<"all" | Item["kind"]> label="Show in calendar" value={shownKind} choose={show} options={[{ value: "all", name: "Everything" }, { value: "event", name: "Events" }, { value: "deadline", name: "Assignments" }, { value: "exam", name: "Exams" }, { value: "live", name: "Live interviews" }]} />
+        <button disabled={!items.some((item) => item.at.getTime() > now)} onClick={() => calendarFile(items.filter((item) => item.at.getTime() > now))}><Download aria-hidden="true" />Add to my calendar</button>
+        {teacher && <button className={adding ? "" : "primary"} onClick={() => { add(!adding); fail(""); }}>{adding ? "Cancel" : <><Plus />Add event</>}</button>}
+      </div>
       {adding && (
         <form className="panel stack" onSubmit={async (event) => {
           event.preventDefault();
@@ -81,7 +101,7 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
               );
             })}
           </div>
-          <ul className="legend"><li><i className="kind-event" />Event</li><li><i className="kind-deadline" />Assignment due</li><li><i className="kind-exam" />Exam or interview opens</li></ul>
+          <ul className="legend"><li><i className="kind-event" />Event</li><li><i className="kind-deadline" />Assignment due</li><li><i className="kind-exam" />Exam or interview opens</li><li><i className="kind-live" />Live interview</li></ul>
         </section>
         <section className="panel stack">
           <div className="row">

@@ -1,5 +1,6 @@
 """Additive "campus" schema: notifications, notebook, session details, password
-links, assessment policies and coursework grading.
+links, assessment policies, coursework grading, code questions, live interviews,
+photos and the extra details of classes, notices, resources and notes.
 
 Every object here is a new table. Existing tables are never altered, so the
 previous release keeps working against an upgraded database and this release
@@ -9,7 +10,7 @@ import re
 
 from db import DatabaseUnavailable, check, engine
 
-VERSION = "2026-12-campus-v2"
+VERSION = "2026-12-campus-v3"
 PENDING = "This feature needs a database update. Ask your Iris administrator to apply it."
 
 _ready = False
@@ -50,6 +51,8 @@ def migrate(conn):
     user, exam = reference(conn, "users"), reference(conn, "exams")
     attempt, work = reference(conn, "attempts"), reference(conn, "task_submissions")
     session = reference(conn, "sessions", "digest")
+    question, group = reference(conn, "assessment_questions"), reference(conn, "classes")
+    task, notice, resource = reference(conn, "tasks"), reference(conn, "notices"), reference(conn, "notes")
     for statement in (
         f"""CREATE TABLE IF NOT EXISTS notifications (
           id CHAR(36) PRIMARY KEY,
@@ -114,6 +117,110 @@ def migrate(conn):
           reviewer VARCHAR(255) NOT NULL,
           reviewed_at DATETIME NOT NULL,
           CONSTRAINT fk_work_reviews FOREIGN KEY(submission_id) REFERENCES task_submissions(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS question_code (
+          question_id {question} PRIMARY KEY,
+          language VARCHAR(12) NOT NULL,
+          starter TEXT NOT NULL,
+          tests JSON NOT NULL,
+          CONSTRAINT fk_question_code FOREIGN KEY(question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS live_interviews (
+          id CHAR(36) PRIMARY KEY,
+          owner_id {user} NOT NULL,
+          candidate_id {user} NOT NULL,
+          title VARCHAR(200) NOT NULL,
+          role VARCHAR(200) NOT NULL,
+          starts_at DATETIME NOT NULL,
+          minutes SMALLINT UNSIGNED NOT NULL,
+          meeting_url VARCHAR(500) NOT NULL DEFAULT '',
+          language VARCHAR(12),
+          prompts JSON NOT NULL,
+          state VARCHAR(12) NOT NULL DEFAULT 'scheduled',
+          current_prompt SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+          editor VARCHAR(8) NOT NULL DEFAULT 'student',
+          code MEDIUMTEXT NOT NULL,
+          revision INT UNSIGNED NOT NULL DEFAULT 0,
+          notes MEDIUMTEXT NOT NULL,
+          scores JSON,
+          feedback TEXT NOT NULL,
+          shared BOOLEAN NOT NULL DEFAULT FALSE,
+          started_at DATETIME,
+          ended_at DATETIME,
+          owner_seen DATETIME,
+          candidate_seen DATETIME,
+          INDEX live_owner (owner_id,starts_at),
+          INDEX live_candidate (candidate_id,starts_at),
+          CONSTRAINT fk_live_owner FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE,
+          CONSTRAINT fk_live_candidate FOREIGN KEY(candidate_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS profile_photos (
+          user_id {user} PRIMARY KEY,
+          image MEDIUMBLOB NOT NULL,
+          updated_at DATETIME(6) NOT NULL,
+          CONSTRAINT fk_profile_photos FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS class_details (
+          class_id {group} PRIMARY KEY,
+          subject VARCHAR(120) NOT NULL DEFAULT '',
+          section VARCHAR(40) NOT NULL DEFAULT '',
+          room VARCHAR(80) NOT NULL DEFAULT '',
+          term VARCHAR(80) NOT NULL DEFAULT '',
+          starts_on DATE,
+          ends_on DATE,
+          description TEXT NOT NULL,
+          minimum TINYINT UNSIGNED NOT NULL DEFAULT 75,
+          CONSTRAINT fk_class_details FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS attendance_topics (
+          class_id {group} NOT NULL,
+          date VARCHAR(10) NOT NULL,
+          period INT NOT NULL,
+          topic VARCHAR(200) NOT NULL,
+          PRIMARY KEY(class_id,date,period),
+          CONSTRAINT fk_attendance_topics FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS task_details (
+          task_id {task} PRIMARY KEY,
+          kind VARCHAR(20) NOT NULL,
+          maximum SMALLINT UNSIGNED NOT NULL,
+          allow_late BOOLEAN NOT NULL,
+          CONSTRAINT fk_task_details FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS notice_details (
+          notice_id {notice} PRIMARY KEY,
+          pinned BOOLEAN NOT NULL,
+          expires_on DATE,
+          image MEDIUMBLOB,
+          CONSTRAINT fk_notice_details FOREIGN KEY(notice_id) REFERENCES notices(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS notice_reads (
+          notice_id {notice} NOT NULL,
+          user_id {user} NOT NULL,
+          read_at DATETIME NOT NULL,
+          PRIMARY KEY(notice_id,user_id),
+          CONSTRAINT fk_notice_reads FOREIGN KEY(notice_id) REFERENCES notices(id) ON DELETE CASCADE,
+          CONSTRAINT fk_notice_readers FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS resource_links (
+          note_id {resource} PRIMARY KEY,
+          url VARCHAR(1000) NOT NULL,
+          CONSTRAINT fk_resource_links FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS saved_resources (
+          user_id {user} NOT NULL,
+          note_id {resource} NOT NULL,
+          PRIMARY KEY(user_id,note_id),
+          CONSTRAINT fk_saved_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+          CONSTRAINT fk_saved_resource FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE
+        )""",
+        """CREATE TABLE IF NOT EXISTS notebook_progress (
+          entry_id CHAR(36) PRIMARY KEY,
+          subject VARCHAR(80) NOT NULL DEFAULT '',
+          known INT UNSIGNED NOT NULL DEFAULT 0,
+          missed INT UNSIGNED NOT NULL DEFAULT 0,
+          last_known BOOLEAN,
+          CONSTRAINT fk_notebook_progress FOREIGN KEY(entry_id) REFERENCES notebook_entries(id) ON DELETE CASCADE
         )""",
     ):
         conn.exec_driver_sql(statement)

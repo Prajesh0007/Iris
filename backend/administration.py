@@ -85,11 +85,9 @@ class InitialAdmin(Model):
 
 @router.get("/auth/admin-setup")
 def admin_setup_status(db: DB):
-    configured = env("IRIS_ADMIN_SETUP_KEY", "")
-    if len(configured) < 32:
-        return {"available": False}
-    found = db.one("SELECT id FROM users WHERE role='admin' LIMIT 1")
-    return {"available": not bool(found)}
+    if db.one("SELECT id FROM users WHERE role='admin' LIMIT 1"):
+        return {"state": "complete"}
+    return {"state": "open" if len(env("IRIS_ADMIN_SETUP_KEY", "")) >= 32 else "unconfigured"}
 
 
 @router.post("/auth/admin-setup", status_code=201)

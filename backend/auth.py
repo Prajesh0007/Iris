@@ -214,10 +214,14 @@ def login(data: Login, db: DB, response: Response, request: Request):
         data.email,
     )
     valid = matches(data.password, user["password_hash"] if user else "")
+    check(valid and user, 401, "Check your email and password.")
+    # The account decides whether this is a student or a teacher. Only administrators sign in elsewhere.
     check(
-        valid and user and data.role == user["role"],
-        401,
-        "Check your email, password and selected role.",
+        (data.role == "admin") == (user["role"] == "admin"),
+        403,
+        "This is an administrator account. Sign in at /admin."
+        if user["role"] == "admin"
+        else f"This is a {user['role']} account. Sign in from the main Iris page.",
     )
     # Serialize session issuance with administrator role changes.
     current_user = db.one(

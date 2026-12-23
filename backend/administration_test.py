@@ -136,6 +136,12 @@ class AccessControlTest(TestCase):
         self.assertEqual(failure.exception.status_code, 403)
         self.db.run.assert_not_called()
 
+    def test_setup_status_separates_a_bad_key_from_finished_setup(self):
+        for administrator, key, state in [(None, "", "unconfigured"), (None, "s" * 31, "unconfigured"), (None, "s" * 32, "open"), ({"id": "1"}, "", "complete"), ({"id": "1"}, "s" * 32, "complete")]:
+            self.db.one.return_value = administrator
+            with patch("administration.env", return_value=key):
+                self.assertEqual(access.admin_setup_status(self.db), {"state": state})
+
     @patch("administration.env", return_value="")
     def test_initial_admin_setup_disabled_without_secret(self, _env):
         with self.assertRaises(HTTPException) as failure:

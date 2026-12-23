@@ -37,11 +37,17 @@ test("Defensive authentication, authorization, validation and download handling"
   const other=await account("other-security@example.org","teacher");
   const student=await account("student-security@example.org","student");
   const creds={email:"student-security@example.org",role:"teacher",password};
-  assert.equal((await request("auth/login",creds)).status,401);
+  // Claiming to be a teacher signs a student in as a student. The account decides, not the request.
+  const claimed=await request("auth/login",creds);
+  assert.equal((await claimed.json()).user.role,"student");
+  const claimedCookie=claimed.headers.get("set-cookie").split(";")[0];
+  assert.equal((await request("auth/login",{...creds,role:"admin"})).status,403);
+  assert.equal((await request("admin/accounts",undefined,claimedCookie)).status,403);
 
   const fixture={title:"Safe ' OR 1=1 -- text",subject:"Test",kind:"exam",durationMinutes:15,startTime:null,classId:null,
     questions:[{type:"mcq",questionText:"Choose one",points:1,options:["Yes","No"],correctOptionIndex:0}]};
   assert.equal((await request("exams",fixture,student)).status,403);
+  assert.equal((await request("exams",fixture,claimedCookie)).status,403);
   const published=await request("exams",fixture,teacher);
   assert.equal(published.status,201);
   const {id}=await published.json();

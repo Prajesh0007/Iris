@@ -98,7 +98,7 @@ export default function Notices({ teacher }: { teacher: boolean }) {
             <h2>{row.pinned && <Pin aria-label="Pinned" />}{row.title}</h2>
             {unread(row) && <span className="pill good">New</span>}
             {row.priority !== "normal" && <span className={"pill " + (row.priority === "urgent" ? "danger" : "warning")}>{row.priority === "urgent" ? "Urgent" : "Important"}</span>}
-            {teacher && <span className="editor-tools">
+            {teacher && !row.locked && <span className="editor-tools">
               <button className="icon-button" aria-label={"Edit " + row.title} onClick={() => edit(row)}><Pencil aria-hidden="true" /></button>
               <button className="icon-button" aria-label={"Delete " + row.title} onClick={() => remove(row, "Delete this notice for everyone?")}><Trash2 aria-hidden="true" /></button>
             </span>}

@@ -77,11 +77,11 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
 
 function CodeQuestion({ q, patch }: { q: DraftQuestion; patch: (changes: Partial<DraftQuestion>) => void }) {
   const available = useLanguages();
-  const run = useRunner();
   const [solution, solve] = useState("");
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
   const language = q.language || "python";
+  const run = useRunner(language);
   const setTest = (index: number, changes: Partial<CodeTest>) => patch({ tests: q.tests.map((test, n) => (n === index ? { ...test, ...changes } : test)) });
   /** Printing the expected output from a working solution avoids typing it wrong. */
   async function fill() {
@@ -89,7 +89,7 @@ function CodeQuestion({ q, patch }: { q: DraftQuestion; patch: (changes: Partial
     try {
       const tests: CodeTest[] = [];
       for (const test of q.tests) {
-        const result = await run(language, solution, test.input);
+        const result = await run(solution, test.input);
         if (result.error) throw Error(`Your solution stopped on test ${tests.length + 1}: ${result.error.trim().split("\n").at(-1)}`);
         tests.push({ ...test, output: result.output });
       }

@@ -380,7 +380,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await fill("role", "Developer");
   await page.selectOption("[name=candidate]", email);
   await fill("startsAt", future);
-  await page.selectOption("[name=language]", "python");
+  await page.selectOption("[name=language]", "cpp");
   await page.getByRole("textbox", { name: "Question 1", exact: true }).fill("Print a greeting");
   await click("Schedule interview");
   await click("Open room");
@@ -388,8 +388,23 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.click("Open room");
   await click("Start interview");
   await student.see("Print a greeting");
-  await student.page.getByLabel("Shared code").fill("print('hello')");
-  await page.waitForFunction(() => document.querySelector(".code-editor textarea")?.value === "print('hello')");
+  const arrives = (code) => page.waitForFunction((code) => document.querySelector(".code-editor textarea")?.value === code, code);
+  const program = '#include <iostream>\nint main() { std::cout << "from C++" << 6 * 7; }';
+  await student.page.getByLabel("Shared code").fill(program);
+  await arrives(program);
+  await student.click("Run");
+  await student.page.getByText("from C++42").waitFor({ timeout: 90000 });
+  // Typing survives a lost connection, and leaving the room sends the last words.
+  await student.page.route("**/change", (route) => route.abort());
+  await student.page.getByLabel("Shared code").fill("typed offline");
+  await student.page.waitForTimeout(3000);
+  assert.equal(await student.page.getByLabel("Shared code").inputValue(), "typed offline");
+  await student.page.unroute("**/change");
+  await arrives("typed offline");
+  await student.page.getByLabel("Shared code").fill("last words");
+  await student.page.locator(".session-bar").getByRole("button", { name: "Interviews" }).click();
+  await arrives("last words");
+  await student.click("Join now");
   await student.fit();
   for (const group of await page.locator(".segmented").all()) await group.getByText("4", { exact: true }).click();
   await fill("feedback", "Well explained");

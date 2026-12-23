@@ -166,16 +166,35 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
   const [saved, setSaved] = useState(true);
   const now = useNow(1000);
   const side = teacher ? "teacher" : "student";
-  const unsent = useRef<string>(undefined);
+  const unsent = useRef<{ code?: string; notes?: string }>({});
+  const revision = useRef(0);
+  const queue = useRef(Promise.resolve());
   const active = useRef(true);
+  async function send(field: "code" | "notes") {
+    const value = unsent.current[field];
+    if (value === undefined) return;
+    try {
+      const reply = await api<{ revision: number }>("live/" + id + "/change", { [field]: value });
+      revision.current = reply.revision;
+      if (unsent.current[field] === value) delete unsent.current[field];
+    } catch (problem) {
+      // Refused, for example because the other person has the editor. Anything else is tried again.
+      if ([400, 403, 404, 409].includes(problem.status)) delete unsent.current[field];
+      fail(problem.message);
+    }
+    setSaved(unsent.current.code === undefined);
+  }
+  /** One at a time, so an older edit can't arrive after a newer one. */
+  const flush = () => { queue.current = queue.current.then(() => send("code")).then(() => send("notes")); };
   async function refresh() {
     try {
       const next = await api<Room>("live/" + id);
-      if (!active.current) return;
+      // An answer from before the last edit was saved would undo that edit.
+      if (!active.current || next.revision < revision.current) return;
       setRoom(next);
       setNotes((current) => current ?? next.notes);
       // Never replace what this person is still typing.
-      if (unsent.current === undefined || next.editor !== side || next.state !== "live") { unsent.current = undefined; setCode(next.code); }
+      if (unsent.current.code === undefined || next.editor !== side || next.state !== "live") { delete unsent.current.code; setCode(next.code); }
       fail("");
     } catch (problem) { if (active.current) fail(problem.message); }
   }
@@ -183,33 +202,20 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
   useEffect(() => {
     active.current = true;
     void refresh();
-    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, waiting ? 5000 : 2000);
-    return () => { active.current = false; clearInterval(timer); };
+    const timer = setInterval(() => { flush(); if (!document.hidden) void refresh(); }, waiting ? 5000 : 2000);
+    return () => { active.current = false; clearInterval(timer); flush(); };
   }, [id, waiting]);
   async function change(body: object) {
     try { fail(""); await api("live/" + id + "/change", body); await refresh(); } catch (problem) { fail(problem.message); }
   }
   function type(value: string) {
-    unsent.current = value;
+    unsent.current.code = value;
     setCode(value); setSaved(false);
   }
   useEffect(() => {
-    if (unsent.current === undefined) return;
-    const timer = setTimeout(async () => {
-      const sending = unsent.current;
-      if (sending === undefined) return;
-      try {
-        await api("live/" + id + "/change", { code: sending });
-        if (unsent.current === sending) { unsent.current = undefined; setSaved(true); }
-      } catch (problem) { unsent.current = undefined; setSaved(true); fail(problem.message); }
-    }, 600);
+    const timer = setTimeout(flush, 600);
     return () => clearTimeout(timer);
-  }, [code]);
-  useEffect(() => {
-    if (notes === undefined || notes === room?.notes) return;
-    const timer = setTimeout(() => { api("live/" + id + "/change", { notes }).catch((problem) => fail(problem.message)); }, 900);
-    return () => clearTimeout(timer);
-  }, [notes]);
+  }, [code, notes]);
   if (!room) return error ? <div className="stack"><div role="alert">{error}</div><div><button onClick={back}><ArrowLeft aria-hidden="true" />Interviews</button></div></div> : <Loading />;
   const passed = room.startedAt ? Math.max(0, Math.floor((now - Date.parse(room.startedAt)) / 1000)) : 0;
   const left = room.minutes * 60 - passed;
@@ -271,7 +277,7 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
               {room.state === "live" && <button disabled={room.current >= room.count - 1} onClick={() => void change({ current: room.current + 1 })}>Next question</button>}
             </section>
           )}
-          {teacher && <section className="panel stack"><label>Private notes<textarea rows={7} maxLength={20000} value={notes ?? ""} onChange={(e) => setNotes(e.target.value)} /><small>Only you can see these. Saved as you type.</small></label></section>}
+          {teacher && <section className="panel stack"><label>Private notes<textarea rows={7} maxLength={20000} value={notes ?? ""} onChange={(e) => { unsent.current.notes = e.target.value; setNotes(e.target.value); }} /><small>Only you can see these. Saved as you type.</small></label></section>}
         </div>
       </div>
     </div>

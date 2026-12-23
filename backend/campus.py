@@ -12,7 +12,7 @@ from pydantic import AwareDatetime, Field, StrictInt, StringConstraints, model_v
 import features
 from auth import Email, Student, Teacher, User
 from exports import csv_response
-from normalization import audience_by_record, replace_class_targets
+from normalization import AUDIENCE_TABLES, audience_by_record, replace_class_targets
 from notifications import ids_by_email, send, student_ids
 from db import DB, Description, Model, Title, check, env, iso, uid
 
@@ -21,6 +21,35 @@ router = APIRouter()
 
 def Short(size):
     return Annotated[str, StringConstraints(strip_whitespace=True, max_length=size)]
+
+
+def own(db, user, key):
+    if features.ready(db):
+        db.run("INSERT INTO record_owners(record_id,owner_id) VALUES(%s,%s)", key, user["id"])
+
+
+def locked_ids(db, user, key=None):
+    """Classroom records that belong to another active teacher. Anything without an owner,
+    and anything whose teacher was suspended or changed role, stays open to every teacher."""
+    if user["role"] != "teacher" or not features.ready(db):
+        return set()
+    return {row["id"] for row in db.all(
+        """SELECT o.record_id id FROM record_owners o JOIN users u ON u.id=o.owner_id
+        WHERE u.id<>%s AND u.role='teacher' AND u.suspended=0""" + (" AND o.record_id=%s" if key else ""),
+        user["id"], *([key] if key else []),
+    )}
+
+
+def check_owner(db, user, key):
+    check(not locked_ids(db, user, key), 403, "Only the teacher who created this can change it.")
+
+
+def with_locks(db, user, rows):
+    if user["role"] == "teacher":
+        locked = locked_ids(db, user)
+        for row in rows:
+            row["locked"] = row["id"] in locked
+    return rows
 
 
 class Group(Model):
@@ -94,7 +123,7 @@ def classes(user: User, db: DB):
         memberships.setdefault(member["class_id"], []).append(
             {"email": member["email"], "name": names.get(member["email"].lower())}
         )
-    return with_details(db, [dict(c, students=memberships.get(c["id"], [])) for c in records])
+    return with_locks(db, user, with_details(db, [dict(c, students=memberships.get(c["id"], [])) for c in records]))
 
 
 @router.post("/classes", status_code=201)
@@ -109,6 +138,7 @@ def create_group(data: Group, user: Teacher, db: DB):
         [(key, email) for email in emails],
     )
     save_details(db, key, data)
+    own(db, user, key)
     return {"ok": True, "id": key}
 
 
@@ -116,6 +146,7 @@ def create_group(data: Group, user: Teacher, db: DB):
 def edit_group(key: str, data: Group, user: Teacher, db: DB):
     """Rename a class or change its members. Recorded attendance is kept."""
     check(db.one("SELECT id FROM classes WHERE id=%s FOR UPDATE", key), 404, "Class not found.")
+    check_owner(db, user, key)
     wanted = set(data.students)
     current = {row["email"] for row in db.all("SELECT email FROM class_members WHERE class_id=%s", key)}
     db.run("UPDATE classes SET name=%s WHERE id=%s", data.name, key)
@@ -129,6 +160,21 @@ def edit_group(key: str, data: Group, user: Teacher, db: DB):
         )
     save_details(db, key, data)
     return {"added": len(added), "removed": len(removed)}
+
+
+@router.delete("/classes/{key}", status_code=204)
+def delete_group(key: str, user: Teacher, db: DB):
+    """Remove a class made by mistake. Once anything refers to it, it is kept."""
+    check(db.one("SELECT id FROM classes WHERE id=%s FOR UPDATE", key), 404, "Class not found.")
+    check_owner(db, user, key)
+    for table in ("attendance", "grades", *(name + "_class_targets" for name in AUDIENCE_TABLES)):
+        check(
+            not db.one(f"SELECT 1 FROM {table} WHERE class_id=%s LIMIT 1", key),
+            409,
+            "This class already has attendance or shared work, so it is kept.",
+        )
+    db.run("DELETE FROM class_members WHERE class_id=%s", key)
+    db.run("DELETE FROM classes WHERE id=%s", key)
 
 
 def scoped(db, user, sql):
@@ -152,7 +198,7 @@ def attendance(user: User, db: DB, classId: str = "", email: str = ""):
         f"""SELECT a.id,a.class_id classId,c.name,student_email email,a.date,a.period,status,{"t.topic" if topics else "NULL topic"}
         FROM attendance a JOIN classes c ON c.id=a.class_id
         {"LEFT JOIN attendance_topics t ON t.class_id=a.class_id AND t.date=a.date AND t.period=a.period" if topics else ""}
-        WHERE {where} ORDER BY a.date DESC,a.period DESC,student_email LIMIT 2000""",
+        WHERE {where} ORDER BY a.date DESC,a.period DESC,student_email LIMIT 10000""",
         *params,
     )
 
@@ -249,6 +295,8 @@ class Roll(Model):
 
 @router.post("/attendance", status_code=201)
 def record(data: Roll, user: Teacher, db: DB):
+    # Tomorrow in UTC is already today in some time zones.
+    check(data.date <= datetime.now(UTC).date() + timedelta(days=1), 400, "Attendance can't be taken for a future day.")
     group = db.one("SELECT id,name FROM classes WHERE id=%s FOR UPDATE", data.classId)
     check(group, 404)
     members = {
@@ -336,18 +384,20 @@ class Event(Entry):
 
 @router.get("/academic-events")
 def calendar(user: User, db: DB):
-    return db.all("SELECT * FROM academic_events ORDER BY date")
+    return with_locks(db, user, db.all("SELECT * FROM academic_events ORDER BY date"))
 
 
 @router.post("/academic-events", status_code=201)
 def event(data: Event, user: Teacher, db: DB):
+    key = uid()
     db.run(
         "INSERT INTO academic_events(id,title,date,description) VALUES(%s,%s,%s,%s)",
-        uid(),
+        key,
         data.title,
         data.date.astimezone(UTC).isoformat(),
         data.description,
     )
+    own(db, user, key)
     return {"ok": True}
 
 
@@ -360,7 +410,7 @@ def visible(db, user, rows, table):
         for row in rows:
             row["classIds"] = sorted(targets.get(row["id"], ()))
             row["audience"] = sorted(names.get(key, "Removed class") for key in row["classIds"])
-        return rows
+        return with_locks(db, user, rows)
     groups = db.all(
         "SELECT c.id,c.department,c.year FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s",
         user["email"],
@@ -455,6 +505,7 @@ def notice_image(key: str, user: User, db: DB):
 def edit_notice(key: str, data: Notice, user: Teacher, db: DB):
     """Correct a notice without alerting everyone a second time."""
     check(db.one("SELECT id FROM notices WHERE id=%s FOR UPDATE", key), 404, "Notice not found.")
+    check_owner(db, user, key)
     db.run(
         "UPDATE notices SET title=%s,content=%s,target_classes=%s,priority=%s WHERE id=%s",
         data.title, data.description, data.targets(db), data.priority, key,
@@ -478,6 +529,7 @@ def notice(data: Notice, user: Teacher, db: DB):
     )
     replace_class_targets(db, "notices", key, data.classId)
     save_notice_details(db, key, data)
+    own(db, user, key)
     label = "" if data.priority == "normal" else data.priority.capitalize() + ": "
     send(db, student_ids(db, data.classId), "notice", label + data.title, data.description, "Notices")
     return {"ok": True}
@@ -491,6 +543,7 @@ def remove(
     db: DB,
 ):
     table = section.replace("-", "_")
+    check_owner(db, user, key)
     if table == "tasks":
         check(
             not db.one("SELECT id FROM task_submissions WHERE task_id=%s LIMIT 1", key),
@@ -622,6 +675,7 @@ def note(data: Resource, user: Teacher, db: DB):
     if data.url:
         db.run("INSERT INTO resource_links(note_id,url) VALUES(%s,%s)", key, data.url)
     replace_class_targets(db, "notes", key, data.classId)
+    own(db, user, key)
     send(db, student_ids(db, data.classId), "resource", "New resource: " + data.title, data.topic, "Library")
     return {"ok": True}
 
@@ -653,6 +707,7 @@ def edit_task(key: str, data: Task, user: Teacher, db: DB):
     """Change the wording, deadline or rules. Work already handed in is kept, and so is the file unless a new one is sent."""
     previous = db.one("SELECT deadline FROM tasks WHERE id=%s FOR UPDATE", key)
     check(previous, 404, "Assignment not found.")
+    check_owner(db, user, key)
     deadline = data.deadline.astimezone(UTC).isoformat()
     db.run(
         "UPDATE tasks SET title=%s,description=%s,target_classes=%s,deadline=%s WHERE id=%s",
@@ -687,9 +742,13 @@ def task(data: Task, user: Teacher, db: DB):
     )
     replace_class_targets(db, "tasks", key, data.classId)
     save_task_details(db, key, data)
+    own(db, user, key)
     due = data.deadline.astimezone(UTC).strftime("Due %d %b %Y, %H:%M UTC")
     send(db, student_ids(db, data.classId), "assignment", "New assignment: " + data.title, due, "Assignments")
     return {"ok": True}
+
+
+MAX_HAND_INS = 10
 
 
 class Work(Model):
@@ -717,6 +776,10 @@ def submit(data: Work, user: Student, db: DB):
         "Deadline passed.",
     )
     data.file.size()
+    # Every file is stored in the database. The lock makes two hand-ins at once count each other.
+    db.one("SELECT id FROM users WHERE id=%s FOR UPDATE", user["id"])
+    sent = db.one("SELECT COUNT(*) total FROM task_submissions WHERE task_id=%s AND student_email=%s", data.taskId, user["email"])
+    check(sent["total"] < MAX_HAND_INS, 409, f"You can hand in up to {MAX_HAND_INS} files for one assignment.")
     db.run(
         "INSERT INTO task_submissions(id,task_id,student_name,student_email,filename,file_url,status) VALUES(%s,%s,%s,%s,%s,%s,'pending')",
         uid(),
@@ -756,11 +819,12 @@ def review_work(key: str, data: WorkReview, user: Teacher, db: DB):
     features.require(db)
     check(data.score <= data.maximum, 400, "The score cannot be higher than the maximum.")
     row = db.one(
-        """SELECT s.student_email email,t.title FROM task_submissions s JOIN tasks t ON t.id=s.task_id
+        """SELECT s.student_email email,t.id task,t.title FROM task_submissions s JOIN tasks t ON t.id=s.task_id
         WHERE s.id=%s FOR UPDATE""",
         key,
     )
     check(row, 404, "Submission not found.")
+    check_owner(db, user, row["task"])
     db.run(
         """INSERT INTO work_reviews(submission_id,score,maximum,feedback,reviewer,reviewed_at)
         VALUES(%s,%s,%s,%s,%s,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE score=VALUES(score),

@@ -4,7 +4,7 @@ import { api, useData, when } from "./api";
 import { useFeatures } from "./features";
 import { Chips, Empty, Loading, until, useNow } from "./ui";
 
-type Item = { id: string; title: string; description?: string; at: Date; kind: "event" | "deadline" | "exam" | "live"; minutes?: number };
+type Item = { id: string; title: string; description?: string; at: Date; kind: "event" | "deadline" | "exam" | "live"; minutes?: number; locked?: boolean };
 const names = { event: "Event", deadline: "Assignment due", exam: "Opens", live: "Live interview" };
 const icons = { event: CalendarDays, deadline: ClipboardList, exam: FileText, live: Video };
 /** The standard calendar file, so everything here can be added to a phone. */
@@ -33,7 +33,7 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
   const error = events.error || tasks.error || exams.error || failure;
   const everything: Item[] = [
     ...(live.data ?? []).filter((e) => e.state !== "ended").map((e) => ({ id: e.id, title: e.title, at: new Date(e.startsAt), kind: "live" as const, minutes: e.minutes })),
-    ...(events.data ?? []).map((e) => ({ id: e.id, title: e.title, description: e.description, at: new Date(e.date), kind: "event" as const })),
+    ...(events.data ?? []).map((e) => ({ id: e.id, title: e.title, description: e.description, at: new Date(e.date), locked: e.locked, kind: "event" as const })),
     ...(tasks.data ?? []).map((t) => ({ id: t.id, title: t.title, at: new Date(t.deadline), kind: "deadline" as const })),
     ...(exams.data ?? []).filter((e) => e.startTime && e.publicationState === "published").map((e) => ({ id: e.id, title: e.title, at: new Date(e.startTime), kind: "exam" as const })),
   ].filter((item) => !Number.isNaN(item.at.getTime())).sort((a, b) => a.at.getTime() - b.at.getTime());
@@ -120,7 +120,7 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
                       <small>{names[item.kind]}, {when(item.at.toISOString())}{item.at.getTime() > now && ", in " + until(item.at.getTime(), now)}</small>
                       {item.description && <span className="details">{item.description}</span>}
                     </span>
-                    {teacher && item.kind === "event" && <button className="icon-button" aria-label={"Delete " + item.title} onClick={async () => {
+                    {teacher && item.kind === "event" && !item.locked && <button className="icon-button" aria-label={"Delete " + item.title} onClick={async () => {
                       if (!confirm("Delete this event for everyone?")) return;
                       try { fail(""); await api("academic-events/" + item.id, {}, "DELETE"); events.reload(); } catch (problem) { fail(problem.message); }
                     }}><Trash2 aria-hidden="true" /></button>}

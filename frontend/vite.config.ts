@@ -1,16 +1,16 @@
 import react from "@vitejs/plugin-react";
 import path from "path";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { ServerResponse } from "node:http";
 import { defineConfig, type Connect, type Plugin } from "vite";
 
-/** The Python runtime is served as plain files beside the code runner, never bundled into the app. */
+/** The Python runtime and the C compiler are served as plain files beside the code runner, never bundled into the app. */
 function runner(): Plugin {
-  const files = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
-  const read = (name: string) => readFileSync(path.resolve(__dirname, "node_modules/pyodide", name));
-  const types: Record<string, string> = { mjs: "text/javascript", wasm: "application/wasm", json: "application/json" };
+  const files = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json", ...readdirSync(path.resolve(__dirname, "node_modules/@yowasp/clang/gen")).map((name) => "clang/" + name)];
+  const read = (name: string) => readFileSync(path.resolve(__dirname, "node_modules", name.startsWith("clang/") ? name.replace("clang", "@yowasp/clang/gen") : "pyodide/" + name));
+  const types: Record<string, string> = { mjs: "text/javascript", js: "text/javascript", wasm: "application/wasm", json: "application/json" };
   const serve: Connect.NextHandleFunction = (request, response, next) => {
-    const name = request.url?.split("?")[0].match(/^\/runner\/([\w.-]+)$/)?.[1];
+    const name = request.url?.split("?")[0].match(/^\/runner\/((?:clang\/)?[\w.-]+)$/)?.[1];
     if (!name) return next();
     // The frame has no origin, so it needs permission to load its own files.
     response.setHeader("Access-Control-Allow-Origin", "*");

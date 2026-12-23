@@ -1,6 +1,6 @@
 """Additive "campus" schema: notifications, notebook, session details, password
 links, assessment policies, coursework grading, code questions, live interviews,
-photos and the extra details of classes, notices, resources and notes.
+photos, record owners and the extra details of classes, notices, resources and notes.
 
 Every object here is a new table. Existing tables are never altered, so the
 previous release keeps working against an upgraded database and this release
@@ -10,7 +10,7 @@ import re
 
 from db import DatabaseUnavailable, check, engine
 
-VERSION = "2026-12-campus-v3"
+VERSION = "2026-12-campus-v4"
 PENDING = "This feature needs a database update. Ask your Iris administrator to apply it."
 
 _ready = False
@@ -221,6 +221,11 @@ def migrate(conn):
           missed INT UNSIGNED NOT NULL DEFAULT 0,
           last_known BOOLEAN,
           CONSTRAINT fk_notebook_progress FOREIGN KEY(entry_id) REFERENCES notebook_entries(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS record_owners (
+          record_id CHAR(36) PRIMARY KEY,
+          owner_id {user} NOT NULL,
+          CONSTRAINT fk_record_owners FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
         )""",
     ):
         conn.exec_driver_sql(statement)

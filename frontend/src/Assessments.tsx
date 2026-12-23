@@ -845,16 +845,16 @@ export function Results({ teacher }: { teacher: boolean }) {
     </>
   );
 }
-function CodeReview({ question, done }: { question: any; done: (result: { passed: number; total: number }) => void }) {
-  const checks = useTests();
+function CodeReview({ question, owner, done }: { question: any; owner: string; done: (result: { passed: number; total: number }) => void }) {
+  const checks = useTests(question.language, owner);
   const available = useLanguages().includes(question.language);
   const { language, answer, tests = [] } = question;
   return (
     <>
-      <Workbench language={language} code={answer} label="Student’s code" readOnly rows={12} />
+      <Workbench language={language} owner={owner} code={answer} label="Student’s code" readOnly rows={12} />
       {question.total > 0 && !checks.list && <small>Last run: {question.passed} of {question.total} tests passed.</small>}
       {tests.length > 0 && available && <div><button type="button" className="primary" disabled={checks.busy} onClick={async () => {
-        const list = await checks.check(language, answer, tests);
+        const list = await checks.check(answer, tests);
         if (list) done({ passed: list.filter((entry) => entry.passed).length, total: list.length });
       }}>{checks.busy ? "Testing…" : `Run all ${tests.length} tests`}</button></div>}
       {checks.error && <div role="alert">{checks.error}</div>}
@@ -916,7 +916,7 @@ function Review({ item, teacher, back }: any) {
             {i + 1}. {q.question}
           </b>
           {q.language && q.answer ? (
-            teacher ? <CodeReview question={q} done={(result) => {
+            teacher ? <CodeReview question={q} owner={item.id} done={(result) => {
               setChecks((current) => ({ ...current, [i]: result }));
               // A starting point for the marks. The teacher still decides.
               const field = document.querySelector<HTMLInputElement>(`input[name="${i}"]`);

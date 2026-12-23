@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CalendarRange, DoorOpen, Pencil, Users } from "lucide-react";
+import { CalendarRange, DoorOpen, Pencil, Trash2, Users } from "lucide-react";
 import { useData } from "./api";
 import { useFeatures } from "./features";
 import { Avatar } from "./photos";
@@ -65,7 +65,7 @@ export default function Classes({ teacher }: { teacher: boolean }) {
         } : {}),
       })}
     >
-      {(rows, { edit }) => (
+      {(rows, { edit, remove }) => (
         <div className="cards">
           {rows.map((row) => {
             const records = (totals.data ?? []).filter((total) => total.classId === row.id);
@@ -91,7 +91,10 @@ export default function Classes({ teacher }: { teacher: boolean }) {
                       return <li className="person" key={s.email}><Avatar email={s.email} name={s.name} /><span>{s.name ?? s.email}<small>{s.name ? s.email : "Hasn’t registered yet"}</small></span>{own?.rate != null && <strong>{Math.round(own.rate)}%</strong>}</li>;
                     })}</ul>
                   </details>
-                  <button aria-label={"Edit " + row.name} onClick={() => edit(row)}><Pencil aria-hidden="true" />Edit class</button>
+                  {!row.locked && <div className="row">
+                    <button aria-label={"Edit " + row.name} onClick={() => edit(row)}><Pencil aria-hidden="true" />Edit class</button>
+                    <button className="icon-button" aria-label={"Delete " + row.name} onClick={() => remove(row, "Delete this class? A class with attendance or shared work is kept.")}><Trash2 aria-hidden="true" /></button>
+                  </div>}
                 </>}
               </Tilt>
             );

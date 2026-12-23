@@ -68,6 +68,15 @@
               "value": "no-referrer"
             }
           ]
+        },
+        {
+          "source": "/runner/(pyodide|python_stdlib|clang/)(.*)",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=604800"
+            }
+          ]
         }
       ]
     }

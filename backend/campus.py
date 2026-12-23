@@ -1,13 +1,13 @@
 from base64 import b64decode
 from binascii import Error
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from json import dumps
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
-from pydantic import AwareDatetime, Field, StrictInt, StringConstraints
+from fastapi.responses import Response, StreamingResponse
+from pydantic import AwareDatetime, Field, StrictInt, StringConstraints, model_validator
 
 import features
 from auth import Email, Student, Teacher, User
@@ -19,9 +19,52 @@ from db import DB, Description, Model, Title, check, env, iso, uid
 router = APIRouter()
 
 
+def Short(size):
+    return Annotated[str, StringConstraints(strip_whitespace=True, max_length=size)]
+
+
 class Group(Model):
     name: Title
     students: list[Email] = Field(min_length=1, max_length=500)
+    subject: Short(120) = ""
+    section: Short(40) = ""
+    room: Short(80) = ""
+    term: Short(80) = ""
+    startsOn: date | None = None
+    endsOn: date | None = None
+    description: Short(2000) = ""
+    minimum: StrictInt = Field(default=75, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def validate_term(self):
+        if self.startsOn and self.endsOn and self.endsOn < self.startsOn:
+            raise ValueError("The semester must end after it starts.")
+        return self
+
+
+NO_DETAILS = {"subject": "", "section": "", "room": "", "term": "", "startsOn": None, "endsOn": None, "description": "", "minimum": 75}
+
+
+def with_details(db, groups):
+    details = {
+        row.pop("class_id"): row
+        for row in db.all(
+            "SELECT class_id,subject,section,room,term,starts_on startsOn,ends_on endsOn,description,minimum FROM class_details"
+        )
+    } if features.ready(db) else {}
+    return [{**group, **details.get(group["id"], NO_DETAILS)} for group in groups]
+
+
+def save_details(db, key, data):
+    if not features.ready(db):
+        return
+    db.run(
+        """INSERT INTO class_details(class_id,subject,section,room,term,starts_on,ends_on,description,minimum)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE subject=VALUES(subject),section=VALUES(section),
+          room=VALUES(room),term=VALUES(term),starts_on=VALUES(starts_on),ends_on=VALUES(ends_on),
+          description=VALUES(description),minimum=VALUES(minimum)""",
+        key, data.subject, data.section, data.room, data.term, data.startsOn, data.endsOn, data.description, data.minimum,
+    )
 
 
 def names_by_email(db, emails):
@@ -38,10 +81,11 @@ def names_by_email(db, emails):
 @router.get("/classes")
 def classes(user: User, db: DB):
     if user["role"] == "student":
-        return db.all(
-            "SELECT c.id,c.name FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s ORDER BY c.name",
+        return with_details(db, db.all(
+            """SELECT c.id,c.name,(SELECT COUNT(*) FROM class_members o WHERE o.class_id=c.id) size
+            FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s ORDER BY c.name""",
             user["email"],
-        )
+        ))
     records = db.all("SELECT id,name FROM classes ORDER BY name")
     members = db.all("SELECT class_id,email FROM class_members ORDER BY email")
     names = names_by_email(db, {member["email"] for member in members})
@@ -50,7 +94,7 @@ def classes(user: User, db: DB):
         memberships.setdefault(member["class_id"], []).append(
             {"email": member["email"], "name": names.get(member["email"].lower())}
         )
-    return [dict(c, students=memberships.get(c["id"], [])) for c in records]
+    return with_details(db, [dict(c, students=memberships.get(c["id"], [])) for c in records])
 
 
 @router.post("/classes", status_code=201)
@@ -64,6 +108,7 @@ def create_group(data: Group, user: Teacher, db: DB):
         "INSERT INTO class_members(class_id,email) VALUES (%s,%s)",
         [(key, email) for email in emails],
     )
+    save_details(db, key, data)
     return {"ok": True, "id": key}
 
 
@@ -82,6 +127,7 @@ def edit_group(key: str, data: Group, user: Teacher, db: DB):
         db.conn.exec_driver_sql(
             "INSERT INTO class_members(class_id,email) VALUES (%s,%s)", [(key, email) for email in added]
         )
+    save_details(db, key, data)
     return {"added": len(added), "removed": len(removed)}
 
 
@@ -94,12 +140,45 @@ def scoped(db, user, sql):
 
 
 @router.get("/attendance")
-def attendance(user: User, db: DB):
-    return scoped(
-        db,
-        user,
-        "SELECT a.id,c.name,student_email email,date,period,status FROM attendance a JOIN classes c ON c.id=a.class_id ORDER BY date DESC,period DESC,student_email LIMIT 2000",
+def attendance(user: User, db: DB, classId: str = "", email: str = ""):
+    """A student's own record. A teacher can ask for one student in one class."""
+    topics = features.ready(db)
+    where, params = "1=1", ()
+    if user["role"] == "student":
+        where, params = "a.student_email=%s", (user["email"],)
+    elif classId and email:
+        where, params = "a.class_id=%s AND a.student_email=%s", (classId, email)
+    return db.all(
+        f"""SELECT a.id,a.class_id classId,c.name,student_email email,a.date,a.period,status,{"t.topic" if topics else "NULL topic"}
+        FROM attendance a JOIN classes c ON c.id=a.class_id
+        {"LEFT JOIN attendance_topics t ON t.class_id=a.class_id AND t.date=a.date AND t.period=a.period" if topics else ""}
+        WHERE {where} ORDER BY a.date DESC,a.period DESC,student_email LIMIT 2000""",
+        *params,
     )
+
+
+@router.get("/attendance/days")
+def attendance_days(user: Teacher, db: DB, classId: str):
+    """How each day went for a whole class, for the attendance calendar."""
+    sums = ",".join(f"SUM(status='{status}') {status.lower()}" for status in STATUSES)
+    rows = db.all(f"SELECT date,{sums} FROM attendance WHERE class_id=%s GROUP BY date ORDER BY date", classId)
+    return [{key: value if key == "date" else int(value) for key, value in row.items()} for row in rows]
+
+
+@router.get("/attendance/day")
+def attendance_day(user: Teacher, db: DB, classId: str, date: date):
+    rows = db.all(
+        "SELECT student_email email,period,status FROM attendance WHERE class_id=%s AND date=%s ORDER BY student_email,period",
+        classId, date,
+    )
+    names = names_by_email(db, {row["email"] for row in rows})
+    topics = db.all(
+        "SELECT period,topic FROM attendance_topics WHERE class_id=%s AND date=%s", classId, date
+    ) if features.ready(db) else []
+    return {
+        "marks": [{**row, "name": names.get(row["email"].lower())} for row in rows],
+        "topics": {row["period"]: row["topic"] for row in topics},
+    }
 
 
 STATUSES = ("Present", "Late", "Absent", "Excused")
@@ -140,7 +219,10 @@ def existing_roll(user: Teacher, db: DB, classId: str, date: date, period: int):
         "SELECT student_email email,status FROM attendance WHERE class_id=%s AND date=%s AND period=%s",
         classId, date, period,
     )
-    return {"recorded": bool(rows), "statuses": {row["email"]: row["status"] for row in rows}}
+    topic = features.ready(db) and db.one(
+        "SELECT topic FROM attendance_topics WHERE class_id=%s AND date=%s AND period=%s", classId, date, period
+    )
+    return {"recorded": bool(rows), "statuses": {row["email"]: row["status"] for row in rows}, "topic": topic["topic"] if topic else ""}
 
 
 @router.get("/attendance/export")
@@ -162,6 +244,7 @@ class Roll(Model):
     present: list[Email]
     late: list[Email] = []
     excused: list[Email] = []
+    topic: Short(200) = ""
 
 
 @router.post("/attendance", status_code=201)
@@ -207,6 +290,11 @@ def record(data: Roll, user: Teacher, db: DB):
                 for e in members
             ],
         )
+    if features.ready(db):
+        db.run(
+            "REPLACE INTO attendance_topics(class_id,date,period,topic) VALUES(%s,%s,%s,%s)",
+            data.classId, data.date, data.period, data.topic,
+        )
     # Saving a correction only alerts students who are newly marked absent.
     absent = [e for e in members if e not in marks and previous.get(e) != "Absent"]
     send(
@@ -236,6 +324,10 @@ class Audience(Entry):
 
 class Notice(Audience):
     priority: Literal["normal", "important", "urgent"] = "normal"
+    pinned: bool = False
+    expiresOn: date | None = None
+    # None keeps the current picture when editing. An empty string removes it.
+    image: str | None = Field(default=None, max_length=1_000_000)
 
 
 class Event(Entry):
@@ -266,7 +358,8 @@ def visible(db, user, rows, table):
         targets = audience_by_record(db, table, "class")
         names = {row["id"]: row["name"] for row in db.all("SELECT id,name FROM classes")}
         for row in rows:
-            row["audience"] = sorted(names.get(key, "Removed class") for key in targets.get(row["id"], ()))
+            row["classIds"] = sorted(targets.get(row["id"], ()))
+            row["audience"] = sorted(names.get(key, "Removed class") for key in row["classIds"])
         return rows
     groups = db.all(
         "SELECT c.id,c.department,c.year FROM class_members m JOIN classes c ON c.id=m.class_id WHERE m.email=%s",
@@ -287,16 +380,87 @@ def visible(db, user, rows, table):
         )
     ]
 
+def image_type(content):
+    for start, kind in ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif")):
+        if content.startswith(start):
+            return kind
+    return "image/webp" if content[:4] == b"RIFF" and content[8:12] == b"WEBP" else None
+
+
 @router.get("/notices")
 def notices(user: User, db: DB):
-    return visible(
-        db,
-        user,
-        db.all(
-            "SELECT id,title,content description,author,date,COALESCE(priority,'normal') priority FROM notices ORDER BY date DESC"
-        ),
-        "notices",
+    base = "SELECT n.id,n.title,n.content description,n.author,n.date,COALESCE(n.priority,'normal') priority"
+    if not features.ready(db):
+        return visible(db, user, db.all(base + " FROM notices n ORDER BY n.date DESC"), "notices")
+    rows = db.all(
+        base + """,COALESCE(d.pinned,0) pinned,d.expires_on expiresOn,d.image IS NOT NULL hasImage,
+        (SELECT COUNT(*) FROM notice_reads r WHERE r.notice_id=n.id) readers,
+        EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.user_id=%s) isRead
+        FROM notices n LEFT JOIN notice_details d ON d.notice_id=n.id ORDER BY pinned DESC,n.date DESC""",
+        user["id"],
     )
+    today = datetime.now(UTC).date()
+    student = user["role"] == "student"
+    if student:
+        # The day itself still counts, in every time zone.
+        rows = [row for row in rows if not row["expiresOn"] or row["expiresOn"] >= today - timedelta(days=1)]
+    for row in rows:
+        row.update(pinned=bool(row["pinned"]), hasImage=bool(row["hasImage"]), read=bool(row.pop("isRead")))
+        if student:
+            row.pop("readers")
+    return visible(db, user, rows, "notices")
+
+
+def save_notice_details(db, key, data):
+    picture = None
+    if data.image:
+        picture = decode(data.image)
+        check(image_type(picture), 400, "Choose a picture.")
+    if not features.ready(db):
+        check(not picture and not data.pinned and not data.expiresOn, 503, features.PENDING)
+        return
+    keep = "image" if data.image is None else "VALUES(image)"
+    db.run(
+        f"""INSERT INTO notice_details(notice_id,pinned,expires_on,image) VALUES(%s,%s,%s,%s)
+        ON DUPLICATE KEY UPDATE pinned=VALUES(pinned),expires_on=VALUES(expires_on),image={keep}""",
+        key, data.pinned, data.expiresOn, picture,
+    )
+
+
+class Seen(Model):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/notices/read", status_code=204)
+def read_notices(data: Seen, user: Student, db: DB):
+    features.require(db)
+    marks = ",".join(["%s"] * len(data.ids))
+    allowed = visible(db, user, db.all(f"SELECT id FROM notices WHERE id IN ({marks})", *data.ids), "notices")
+    if allowed:
+        db.conn.exec_driver_sql(
+            "INSERT IGNORE INTO notice_reads(notice_id,user_id,read_at) VALUES(%s,%s,UTC_TIMESTAMP())",
+            [(row["id"], user["id"]) for row in allowed],
+        )
+
+
+@router.get("/notices/{key}/image")
+def notice_image(key: str, user: User, db: DB):
+    features.require(db)
+    rows = visible(db, user, db.all("SELECT notice_id id,image FROM notice_details WHERE notice_id=%s", key), "notices")
+    check(rows and rows[0]["image"], 404)
+    return Response(rows[0]["image"], media_type=image_type(rows[0]["image"]))
+
+
+@router.put("/notices/{key}", status_code=204)
+def edit_notice(key: str, data: Notice, user: Teacher, db: DB):
+    """Correct a notice without alerting everyone a second time."""
+    check(db.one("SELECT id FROM notices WHERE id=%s FOR UPDATE", key), 404, "Notice not found.")
+    db.run(
+        "UPDATE notices SET title=%s,content=%s,target_classes=%s,priority=%s WHERE id=%s",
+        data.title, data.description, data.targets(db), data.priority, key,
+    )
+    replace_class_targets(db, "notices", key, data.classId)
+    save_notice_details(db, key, data)
 
 
 @router.post("/notices", status_code=201)
@@ -313,6 +477,7 @@ def notice(data: Notice, user: Teacher, db: DB):
         data.priority,
     )
     replace_class_targets(db, "notices", key, data.classId)
+    save_notice_details(db, key, data)
     label = "" if data.priority == "normal" else data.priority.capitalize() + ": "
     send(db, student_ids(db, data.classId), "notice", label + data.title, data.description, "Notices")
     return {"ok": True}
@@ -373,27 +538,56 @@ class Attachment(Model):
 
 class Resource(Audience):
     classId: Title | None
-    file: Attachment
-    topic: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
+    file: Attachment | None = None
+    url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=r"^(https?://[^\s<>\"]+)?$")] = ""
+    topic: Short(80) = ""
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        if bool(self.file) == bool(self.url):
+            raise ValueError("Add either a file or a link.")
+        return self
 
 
 class Task(Audience):
     classId: Title | None
     deadline: AwareDatetime
     file: Attachment | None
+    kind: Literal["homework", "project", "lab", "reading"] = "homework"
+    maximum: StrictInt = Field(default=10, ge=1, le=1000)
+    allowLate: bool = False
 
 
 @router.get("/notes")
 def notes(user: User, db: DB):
-    return visible(
-        db,
-        user,
-        db.all(
-            """SELECT n.id,n.title,n.description,n.filename,n.uploaded_by author,n.size_bytes size,n.upload_date date,
-            f.name topic FROM notes n LEFT JOIN course_folders f ON f.id=n.course_folder_id ORDER BY n.upload_date DESC"""
-        ),
-        "notes",
+    extra = join = ""
+    params = ()
+    if features.ready(db):
+        extra = ",l.url,EXISTS(SELECT 1 FROM saved_resources s WHERE s.note_id=n.id AND s.user_id=%s) saved"
+        join, params = "LEFT JOIN resource_links l ON l.note_id=n.id", (user["id"],)
+    rows = db.all(
+        f"""SELECT n.id,n.title,n.description,n.filename,n.uploaded_by author,n.size_bytes size,n.upload_date date,
+        f.name topic{extra} FROM notes n LEFT JOIN course_folders f ON f.id=n.course_folder_id {join} ORDER BY n.upload_date DESC""",
+        *params,
     )
+    for row in rows:
+        row["saved"] = bool(row.get("saved"))
+        row["date"] = row["date"].isoformat() + "Z" if row["date"] else None
+    return visible(db, user, rows, "notes")
+
+
+class Saved(Model):
+    saved: bool
+
+
+@router.put("/notes/{key}/saved", status_code=204)
+def save_resource(key: str, data: Saved, user: User, db: DB):
+    features.require(db)
+    check(visible(db, user, db.all("SELECT id FROM notes WHERE id=%s", key), "notes"), 404)
+    if data.saved:
+        db.run("INSERT IGNORE INTO saved_resources(user_id,note_id) VALUES(%s,%s)", user["id"], key)
+    else:
+        db.run("DELETE FROM saved_resources WHERE user_id=%s AND note_id=%s", user["id"], key)
 
 
 def topic_folder(db, name):
@@ -410,6 +604,8 @@ def topic_folder(db, name):
 
 @router.post("/notes", status_code=201)
 def note(data: Resource, user: Teacher, db: DB):
+    if data.url:
+        features.require(db)
     key = uid()
     db.run(
         "INSERT INTO notes(id,course_folder_id,title,description,target_classes,filename,file_data,uploaded_by,size_bytes) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -418,11 +614,13 @@ def note(data: Resource, user: Teacher, db: DB):
         data.title,
         data.description,
         data.targets(db),
-        data.file.filename,
-        data.file.data,
+        data.file.filename if data.file else None,
+        data.file.data if data.file else None,
         user["name"],
-        data.file.size(),
+        data.file.size() if data.file else None,
     )
+    if data.url:
+        db.run("INSERT INTO resource_links(note_id,url) VALUES(%s,%s)", key, data.url)
     replace_class_targets(db, "notes", key, data.classId)
     send(db, student_ids(db, data.classId), "resource", "New resource: " + data.title, data.topic, "Library")
     return {"ok": True}
@@ -430,14 +628,44 @@ def note(data: Resource, user: Teacher, db: DB):
 
 @router.get("/tasks")
 def tasks(user: User, db: DB):
-    return visible(
-        db,
-        user,
-        db.all(
-            "SELECT id,title,description,deadline,filename,created_by author,target_classes,target_departments,target_years FROM tasks ORDER BY deadline DESC"
-        ),
-        "tasks",
+    ready = features.ready(db)
+    fields = "COALESCE(d.kind,'homework') kind,COALESCE(d.maximum,10) maximum,COALESCE(d.allow_late,0) allowLate" if ready else "'homework' kind,10 maximum,0 allowLate"
+    rows = db.all(
+        f"""SELECT t.id,title,description,deadline,filename,created_by author,{fields} FROM tasks t
+        {"LEFT JOIN task_details d ON d.task_id=t.id" if ready else ""} ORDER BY deadline DESC"""
     )
+    for row in rows:
+        row["allowLate"] = bool(row["allowLate"])
+    return visible(db, user, rows, "tasks")
+
+
+def save_task_details(db, key, data):
+    if features.ready(db):
+        db.run(
+            """INSERT INTO task_details(task_id,kind,maximum,allow_late) VALUES(%s,%s,%s,%s)
+            ON DUPLICATE KEY UPDATE kind=VALUES(kind),maximum=VALUES(maximum),allow_late=VALUES(allow_late)""",
+            key, data.kind, data.maximum, data.allowLate,
+        )
+
+
+@router.put("/tasks/{key}", status_code=204)
+def edit_task(key: str, data: Task, user: Teacher, db: DB):
+    """Change the wording, deadline or rules. Work already handed in is kept, and so is the file unless a new one is sent."""
+    previous = db.one("SELECT deadline FROM tasks WHERE id=%s FOR UPDATE", key)
+    check(previous, 404, "Assignment not found.")
+    deadline = data.deadline.astimezone(UTC).isoformat()
+    db.run(
+        "UPDATE tasks SET title=%s,description=%s,target_classes=%s,deadline=%s WHERE id=%s",
+        data.title, data.description, data.targets(db), deadline, key,
+    )
+    if data.file:
+        data.file.size()
+        db.run("UPDATE tasks SET filename=%s,file_url=%s WHERE id=%s", data.file.filename, data.file.data, key)
+    replace_class_targets(db, "tasks", key, data.classId)
+    save_task_details(db, key, data)
+    if deadline != previous["deadline"]:
+        send(db, student_ids(db, data.classId), "assignment", "Deadline changed: " + data.title,
+             data.deadline.astimezone(UTC).strftime("Now due %d %b %Y, %H:%M UTC"), "Assignments")
 
 
 @router.post("/tasks", status_code=201)
@@ -458,6 +686,7 @@ def task(data: Task, user: Teacher, db: DB):
         data.deadline.astimezone(UTC).isoformat(),
     )
     replace_class_targets(db, "tasks", key, data.classId)
+    save_task_details(db, key, data)
     due = data.deadline.astimezone(UTC).strftime("Due %d %b %Y, %H:%M UTC")
     send(db, student_ids(db, data.classId), "assignment", "New assignment: " + data.title, due, "Assignments")
     return {"ok": True}
@@ -480,8 +709,9 @@ def submit(data: Work, user: Student, db: DB):
         "tasks",
     )
     check(tasks, 404)
+    late = features.ready(db) and db.one("SELECT 1 FROM task_details WHERE task_id=%s AND allow_late", data.taskId)
     check(
-        datetime.fromisoformat(tasks[0]["deadline"]).timestamp()
+        late or datetime.fromisoformat(tasks[0]["deadline"]).timestamp()
         > datetime.now(UTC).timestamp(),
         409,
         "Deadline passed.",
@@ -544,10 +774,7 @@ def review_work(key: str, data: WorkReview, user: Teacher, db: DB):
     )
 
 
-@router.get("/{section}/{key}/download")
-def download(
-    section: Literal["tasks", "notes", "task-submissions"], key: str, user: User, db: DB
-):
+def stored_file(section, key, user, db):
     table = section.replace("-", "_")
     submission = table == "task_submissions"
     fields = "student_email" if submission else "title"
@@ -570,9 +797,27 @@ def download(
         ),
         404,
     )
-    filename = quote(rows[0]["filename"], safe="")
+    return rows[0]["filename"], decode(rows[0]["payload"])
+
+
+FileSection = Literal["tasks", "notes", "task-submissions"]
+
+
+@router.get("/{section}/{key}/picture")
+def picture(section: FileSection, key: str, user: User, db: DB):
+    """Show an attached photo on the page. Anything that is not a picture is only ever downloaded."""
+    _, content = stored_file(section, key, user, db)
+    kind = image_type(content)
+    check(kind, 404)
+    return Response(content, media_type=kind)
+
+
+@router.get("/{section}/{key}/download")
+def download(section: FileSection, key: str, user: User, db: DB):
+    name, content = stored_file(section, key, user, db)
+    filename = quote(name, safe="")
     return StreamingResponse(
-        download_chunks(decode(rows[0]["payload"])),
+        download_chunks(content),
         media_type="application/octet-stream",
         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + filename},
     )

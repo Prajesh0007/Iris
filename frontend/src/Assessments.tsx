@@ -3,6 +3,9 @@ import type { Answer, AttemptWork } from "./attemptDraft";
 import { useEffect, useState, useRef } from "react";
 import {
   BarChart3,
+  Code2,
+  PenLine,
+  Video,
   Lock,
   ArrowLeft,
   ArrowRight,
@@ -18,9 +21,15 @@ import {
 } from "lucide-react";
 import { api, percent, useData, when } from "./api";
 import Analytics from "./Analytics";
-import { Trend } from "./charts";
+import { Bars, Trend } from "./charts";
+import { useTests, Verdicts, Workbench } from "./Code";
 import { Composer, questionTypes } from "./Composer";
-import { Aperture, Empty, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
+import { useFeatures } from "./features";
+import { LiveForm, LiveList, LiveRoom } from "./Live";
+import { Avatar } from "./photos";
+import { languages, useLanguages } from "./run";
+import type { CodeTest, Language } from "./run";
+import { Aperture, Chips, Empty, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
 type Kind = "interview" | "exam";
 type Entry = {
   id: string;
@@ -46,6 +55,10 @@ type Question = {
   questionText: string;
   points: number;
   options?: string[];
+  language?: Language;
+  starter?: string;
+  tests?: CodeTest[];
+  hiddenTests?: number;
 };
 const isAutomatic = (type: string) =>
   ["mcq", "multiple", "exact"].includes(type);
@@ -90,7 +103,12 @@ export function Catalog({
   results: () => void;
 }) {
   const { data, error, reload } = useData<Entry[]>("exams");
-  const [compose, edit] = useState(false),
+  const upgraded = useFeatures();
+  const live = useData<any[]>(kind === "interview" && upgraded ? "live" : "");
+  const [choosing, choose] = useState(false);
+  const [planning, plan] = useState<string>();
+  const [room, enter] = useState("");
+  const [compose, edit] = useState<false | "written" | "coding" | "mcq">(false),
     [entry, select] = useState<Entry>(),
     [attempt, start] = useState<Attempt>(),
     [query, search] = useState(""),
@@ -101,23 +119,20 @@ export function Catalog({
   const [report, showReport] = useState("");
   const [code, setCode] = useState("");
   const now = useNow();
-  const list = data?.filter(
-    (e) =>
-      e.kind === kind &&
-      (filter === "all" ||
-        (filter === "submitted"
-          ? Boolean(e.finished)
-          : e.publicationState === filter && !e.finished)) &&
-      (e.title + " " + e.subject).toLowerCase().includes(query.toLowerCase()),
-  );
+  const matching = data?.filter((e) => e.kind === kind && (e.title + " " + e.subject).toLowerCase().includes(query.toLowerCase()));
+  const list = matching?.filter((e) => filter === "all" || stateOf(e, now) === filter);
+  const states = teacher ? ["Open", "Scheduled", "Draft", "Closed"] : ["In progress", "Open", "Scheduled", "Submitted", "Closed"];
   const Icon = kind === "exam" ? FileText : MessagesSquare;
   if (report) return <Analytics id={report} back={() => showReport("")} />;
   if (entry && attempt)
     return <Session entry={entry} attempt={attempt} results={results} />;
+  if (room) return <LiveRoom id={room} teacher={teacher} back={() => { enter(""); live.reload(); }} />;
+  if (planning !== undefined) return <LiveForm id={planning || undefined} close={() => { plan(undefined); lock(false); live.reload(); }} />;
   if (compose || editing)
     return (
       <Composer
         kind={kind}
+        first={compose || undefined}
         id={editing?.id}
         initial={editing?.data}
         close={() => {
@@ -140,28 +155,15 @@ export function Catalog({
             onChange={(e) => search(e.target.value)}
           />
         </label>
-        <select
-          className="catalog-filter"
-          aria-label="Filter by status"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          <option value="all">All statuses</option>
-          <option value="published">Published</option>
-          {teacher ? (
-            <option value="draft">Draft</option>
-          ) : (
-            <option value="submitted">Submitted</option>
-          )}
-        </select>
-        <button title="Refresh" aria-label="Refresh" onClick={reload}>
+        <button className="icon-button" title="Refresh" aria-label="Refresh" onClick={() => { reload(); live.reload(); }}>
           <RefreshCw />
         </button>
         {teacher && (
           <button
             className="primary"
             onClick={() => {
-              edit(true);
+              if (kind === "interview") return choose(true);
+              edit("mcq");
               lock(true);
             }}
           >
@@ -170,11 +172,28 @@ export function Catalog({
           </button>
         )}
       </div>
+      {matching && matching.length > 0 && <Chips label="Filter by status" value={filter} choose={setFilter} options={[
+        { value: "all", name: "All", count: matching.length },
+        ...states.map((state) => ({ value: state, name: state, count: matching.filter((e) => stateOf(e, now) === state).length })).filter((option) => option.count || option.value === filter),
+      ]} />}
+      {choosing && (
+        <Modal title="New interview" close={() => choose(false)}>
+          <h2>What kind of interview?</h2>
+          <div className="kinds">
+            <button onClick={() => { choose(false); edit("written"); lock(true); }}><PenLine aria-hidden="true" /><strong>Written interview</strong><small>Students answer your prompts in their own time. You mark each response.</small></button>
+            <button onClick={() => { choose(false); edit("coding"); lock(true); }}><Code2 aria-hidden="true" /><strong>Coding interview</strong><small>Students solve problems in a live compiler against your tests.</small></button>
+            <button disabled={!upgraded} onClick={() => { choose(false); plan(""); lock(true); }}><Video aria-hidden="true" /><strong>Live interview</strong><small>Meet one student at a set time, with a video link, a shared editor and private notes.</small></button>
+          </div>
+        </Modal>
+      )}
+      {live.error && <div role="alert">{live.error}</div>}
+      {live.data && live.data.length > 0 && <LiveList list={live.data} teacher={teacher} open={enter} edit={(key) => { plan(key); lock(true); }} changed={live.reload} />}
+      {live.data && live.data.length > 0 && matching && matching.length > 0 && <h2>Written and coding interviews</h2>}
       {error ? (
         <div role="alert">{error}</div>
       ) : !list ? (
         <Loading />
-      ) : list.length === 0 ? (
+      ) : list.length === 0 && live.data?.length && !matching?.length ? null : list.length === 0 ? (
         <Empty Icon={Icon} title={query || filter !== "all" ? "No matches" : "No " + kind + "s yet"}>
           {query || filter !== "all" ? "Try another search or status filter."
             : teacher
@@ -243,6 +262,7 @@ export function Catalog({
                   <li>You have one attempt.</li>
                   <li>The timer keeps running if you leave. When it ends, Iris submits your last saved answers.</li>
                   <li>Your teacher marks written and coding answers.</li>
+                  <li>In code questions you can run your program as often as you like.</li>
                   {entry.closesAt && <li>It closes {when(new Date(entry.closesAt).toISOString())}, even if you still have time left.</li>}
                   {Boolean(entry.trackFocus) && <li>Your teacher can see how often you leave this page and for how long.</li>}
                   {Boolean(entry.resultsHeld) && <li>Your score appears when your teacher releases the results.</li>}
@@ -352,7 +372,9 @@ function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void;
       {progress.error && <div role="alert">{progress.error}</div>}
       {progress.data?.length === 0 && <small>No attempts yet.</small>}
       {progress.data?.map((r) => (
-        <div key={r.email}>
+        <div key={r.email} className="person">
+          <Avatar email={r.email} name={r.name} />
+          <span>
           <strong>{r.name}</strong>
           <small>
             {r.email}.{" "}
@@ -361,6 +383,7 @@ function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void;
               : r.saved + " responses saved, ends " + when(r.deadline) + "."}
             {r.departures > 0 && ` Left the page ${r.departures} ${r.departures === 1 ? "time" : "times"}, ${r.awaySeconds} seconds in total.`}
           </small>
+          </span>
         </div>
       ))}
       <div className="row">
@@ -385,6 +408,7 @@ function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void;
                   .map((index) => q.options[index])
                   .join(", ")}
             {q.exactAnswer && "Answer: " + q.exactAnswer}
+            {q.language && `${languages[q.language]}, ${q.tests.length} ${q.tests.length === 1 ? "test" : "tests"}.`}
           </p>
         </div>
       ))}
@@ -627,6 +651,16 @@ function Session({
                   onChange={(e) => answer(e.target.value)}
                 />
               </label>
+            ) : q.type === "coding" && q.language ? (
+              <Workbench
+                language={q.language}
+                code={String(answers[q.id] ?? q.starter ?? "")}
+                change={answer}
+                starter={q.starter}
+                tests={q.tests}
+                hiddenTests={q.hiddenTests}
+                disabled={busy || seconds === 0}
+              />
             ) : (
               <label>
                 {q.type === "coding"
@@ -724,19 +758,28 @@ export function Results({ teacher }: { teacher: boolean }) {
   const { data, error, reload } = useData("submissions"),
     [item, select] = useState<any>(),
     [query, search] = useState("");
-  const matches =
+  const [state, setState] = useState("all");
+  const [subject, setSubject] = useState("");
+  const found =
     data?.filter((r) =>
-      [r.title, r.email, r.name, r.kind, r.status]
+      (!subject || r.subject === subject) &&
+      [r.title, r.email, r.name, r.kind, r.status, r.subject]
         .join(" ")
         .toLowerCase()
         .includes(query.toLowerCase()),
     ) || [];
+  const matches = found.filter((r) => state === "all" || r.status === state);
+  const subjects = [...new Set<string>((data ?? []).map((r) => r.subject).filter(Boolean))].sort();
   const graded = matches.filter((r) => r.status === "Graded" && r.maximum > 0);
   const average = graded.length
     ? Math.round((graded.reduce((sum, r) => sum + r.score / r.maximum, 0) * 100) / graded.length)
     : null;
   // The API lists newest first. A trend reads oldest to newest.
   const history = [...graded].reverse().slice(-12);
+  const bySubject = subjects.map((name) => {
+    const rows = graded.filter((r) => r.subject === name);
+    return { name, count: rows.length, value: rows.length ? Math.round((rows.reduce((sum, r) => sum + r.score / r.maximum, 0) * 100) / rows.length) : 0 };
+  }).filter((row) => row.count);
   if (item)
     return (
       <Review
@@ -760,10 +803,12 @@ export function Results({ teacher }: { teacher: boolean }) {
             onChange={(e) => search(e.target.value)}
           />
         </label>
-        <button onClick={reload} title="Refresh" aria-label="Refresh">
+        {subjects.length > 1 && <select className="catalog-filter" aria-label="Filter by subject" value={subject} onChange={(e) => setSubject(e.target.value)}><option value="">All subjects</option>{subjects.map((name) => <option key={name}>{name}</option>)}</select>}
+        <button className="icon-button" onClick={reload} title="Refresh" aria-label="Refresh">
           <RefreshCw />
         </button>
       </div>
+      {data && data.length > 0 && <Chips label="Filter by result" value={state} choose={setState} options={[{ value: "all", name: "All", count: found.length }, ...["Pending review", "Graded", "Awaiting release"].map((value) => ({ value, name: value, count: found.filter((r) => r.status === value).length })).filter((option) => option.count || option.value === state)]} />}
       {error && <div role="alert">{error}</div>}
       {!data && !error && <Loading />}
       {data?.length === 0 && <Empty Icon={Check} title="No submissions yet">Completed exams and interviews will appear here.</Empty>}
@@ -772,19 +817,23 @@ export function Results({ teacher }: { teacher: boolean }) {
           <Stat label="Submissions" value={matches.length} />
           <Stat label={teacher ? "To review" : "Being marked"} value={matches.filter((r) => r.status === "Pending review").length} />
           <Stat label="Average" value={average} suffix="%" />
+          {!teacher && <Stat label="Best score" value={graded.length ? Math.max(...graded.map((r) => percent(r.score, r.maximum))) : null} suffix="%" />}
+          <Stat label={teacher ? "Reached the pass mark" : "Passed"} value={graded.length ? Math.round((graded.filter((r) => r.score * 100 >= r.passPercent * r.maximum).length * 100) / graded.length) : null} suffix="%" />
         </div>
       )}
+      {bySubject.length > 1 && <section className="panel"><Bars title="Average by subject" label="Subject" data={bySubject.map((row) => ({ name: row.name, value: row.value, detail: row.count + " marked" }))} /></section>}
       {!teacher && history.length > 1 && (
         <section className="panel"><Trend title="Your scores over time" note={`Last ${history.length} marked assessments.`} data={history.map((r) => ({ name: r.title, when: when(r.submittedAt), value: percent(r.score, r.maximum) }))} /></section>
       )}
       {data?.length > 0 && !matches.length && <p>No matching results.</p>}
       {matches.map((r) => (
         <button className="record" key={r.id} disabled={r.held && !teacher} onClick={() => select(r)}>
+          {teacher && <Avatar email={r.email} name={r.name} />}
           <div>
             <strong>{r.title}</strong>
             <small>
               {teacher ? r.name + ", " + r.email + ". " : ""}
-              Submitted {when(r.submittedAt)}
+              {r.subject && r.subject + ". "}Submitted {when(r.submittedAt)}
             </small>
           </div>
           <span className="pill">
@@ -796,9 +845,28 @@ export function Results({ teacher }: { teacher: boolean }) {
     </>
   );
 }
+function CodeReview({ question, done }: { question: any; done: (result: { passed: number; total: number }) => void }) {
+  const checks = useTests();
+  const available = useLanguages().includes(question.language);
+  const { language, answer, tests = [] } = question;
+  return (
+    <>
+      <Workbench language={language} code={answer} label="Student’s code" readOnly rows={12} />
+      {question.total > 0 && !checks.list && <small>Last run: {question.passed} of {question.total} tests passed.</small>}
+      {tests.length > 0 && available && <div><button type="button" className="primary" disabled={checks.busy} onClick={async () => {
+        const list = await checks.check(language, answer, tests);
+        if (list) done({ passed: list.filter((entry) => entry.passed).length, total: list.length });
+      }}>{checks.busy ? "Testing…" : `Run all ${tests.length} tests`}</button></div>}
+      {checks.error && <div role="alert">{checks.error}</div>}
+      {checks.list && <Verdicts list={checks.list} />}
+    </>
+  );
+}
+
 function Review({ item, teacher, back }: any) {
   const { data, error } = useData("submissions/" + item.id),
     [failure, fail] = useState("");
+  const [checks, setChecks] = useState<Record<number, { passed: number; total: number }>>({});
   return (
     <form
       className="stack"
@@ -811,6 +879,7 @@ function Review({ item, teacher, back }: any) {
               isAutomatic(q.type) ? q.earned : Number(f.get(String(i))),
             ),
             feedback: f.get("feedback"),
+            checks: data.map((_, i) => checks[i] ?? null),
           });
           back();
         } catch (e) {
@@ -846,7 +915,14 @@ function Review({ item, teacher, back }: any) {
           <b>
             {i + 1}. {q.question}
           </b>
-          <pre>{q.answer || "No response"}</pre>
+          {q.language && q.answer ? (
+            teacher ? <CodeReview question={q} done={(result) => {
+              setChecks((current) => ({ ...current, [i]: result }));
+              // A starting point for the marks. The teacher still decides.
+              const field = document.querySelector<HTMLInputElement>(`input[name="${i}"]`);
+              if (field && !field.value) field.value = String(Math.round((q.points * result.passed) / result.total));
+            }} /> : <><Workbench language={q.language} code={q.answer} label={"Your code for question " + (i + 1)} readOnly rows={10} />{q.total > 0 && <strong className={"pill " + (q.passed === q.total ? "good" : "warning")}>{q.passed} of {q.total} tests passed</strong>}</>
+          ) : <pre>{q.answer || "No response"}</pre>}
           {typeof q.correct === "boolean" && (
             <small>
               {q.correct

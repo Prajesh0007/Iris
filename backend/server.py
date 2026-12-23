@@ -14,11 +14,14 @@ import administration
 import assessments
 import auth
 import campus
+import compiler
 import features
 import google_login
+import interviews
 import mail
 import notebook
 import notifications
+import photos
 from auth import Account
 from db import DB, Database, DatabaseUnavailable, check, engine, migrate
 from normalization import VERSION
@@ -89,8 +92,12 @@ for routes in (
     notifications.router,
     notebook.router,
     assessments.router,
+    # Before campus, whose delete route matches any two-part address.
+    interviews.router,
+    photos.router,
     campus.router,
     administration.router,
+    compiler.router,
 ):
     app.include_router(routes, prefix="/api")
 
@@ -225,7 +232,7 @@ async def protect(request: Request, call_next):
                 else 4096
                 if path.startswith("/api/auth/")
                 else campus.upload_body_limit()
-                if path in ("/api/tasks", "/api/notes", "/api/task-submissions")
+                if path in ("/api/notes", "/api/task-submissions") or path.startswith("/api/tasks")
                 else 1048576
             )
             length = headers.get("content-length", "")
@@ -259,7 +266,8 @@ async def protect(request: Request, call_next):
         del response.headers["content-type"]
     response.headers.update(
         {
-            "Cache-Control": "no-store",
+            # Photos may be kept by the viewer's own browser for an hour.
+            "Cache-Control": response.headers.get("Cache-Control", "no-store") if path.startswith("/api/photos/") else "no-store",
             "X-Content-Type-Options": "nosniff",
             "Cross-Origin-Resource-Policy": "same-origin",
         }

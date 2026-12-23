@@ -1,8 +1,9 @@
-import { ArrowRight, CalendarDays, ClipboardList, FileText, GraduationCap, ListChecks } from "lucide-react";
+import { ArrowRight, CalendarDays, ClipboardList, FileText, GraduationCap, ListChecks, Video } from "lucide-react";
 import { percent, useData, when } from "./api";
 import type { User } from "./api";
 import type { Page } from "./pages";
 import Scene from "./Scene";
+import { useFeatures } from "./features";
 import { Loading, Stat, until, useNow } from "./ui";
 
 type Exam = { id: string; title: string; kind: string; subject: string; durationMinutes: number; startTime?: string; finished?: number; deadline?: number; closesAt?: number | null; publicationState: string };
@@ -22,6 +23,7 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
   const tasks = useData<Agenda[]>("tasks");
   const events = useData<Agenda[]>("academic-events");
   const attendance = useData<{ present: number; late: number; excused: number; total: number }[]>(teacher ? "" : "attendance/summary");
+  const interviews = useData<{ id: string; title: string; startsAt: string; state: string }[]>(useFeatures() ? "live" : "");
   const list = exams.data ?? [];
   const finished = results.data ?? [];
   const live = list
@@ -31,7 +33,8 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
   const agenda = [
     ...(tasks.data ?? []).map((item) => ({ ...item, page: "Assignments" as const })),
     ...(events.data ?? []).map((item) => ({ ...item, page: "Calendar" as const })),
-  ].map((item) => ({ ...item, at: Date.parse(item.deadline ?? item.date ?? "") })).filter((item) => item.at > now).sort((a, b) => a.at - b.at);
+    ...(interviews.data ?? []).filter((item) => item.state === "scheduled").map((item) => ({ ...item, date: item.startsAt, page: "Interviews" as const })),
+  ].map((item: Agenda & { page: Page }) => ({ ...item, at: Date.parse(item.deadline ?? item.date ?? "") })).filter((item) => item.at > now).sort((a, b) => a.at - b.at);
   const graded = finished.filter((r) => r.status === "Graded" && r.maximum > 0);
   const scores = graded.map((r) => percent(r.score!, r.maximum));
   const average = scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null;
@@ -39,10 +42,14 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
   const counted = attendance.data?.reduce((sum, row) => sum + row.total - row.excused, 0) ?? 0;
   const attended = attendance.data?.reduce((sum, row) => sum + row.present + row.late, 0) ?? 0;
   const running = live.find((e) => e.deadline);
+  const meeting = interviews.data?.find((item) => item.state === "live");
 
   let headline = teacher ? "No exam answers need marking." : "Nothing is due right now.";
   let action: { text: string; page: Page } = teacher ? { text: "Manage exams", page: "Exams" } : { text: "Browse exams", page: "Exams" };
-  if (running) {
+  if (meeting) {
+    headline = `${meeting.title} is happening now.`;
+    action = { text: "Join the interview", page: "Interviews" };
+  } else if (running) {
     headline = `${running.title} is still running.`;
     action = { text: "Go back to it", page: running.kind === "exam" ? "Exams" : "Interviews" };
   } else if (teacher && pending) {
@@ -53,7 +60,7 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
     action = { text: "Browse exams", page: open.every((e) => e.kind === "interview") ? "Interviews" : "Exams" };
   } else if (!teacher && agenda.length) {
     headline = `${agenda[0].title} is in ${until(agenda[0].at, now)}.`;
-    action = { text: agenda[0].page === "Calendar" ? "Open the calendar" : "See assignments", page: agenda[0].page };
+    action = { text: agenda[0].page === "Calendar" ? "Open the calendar" : agenda[0].page === "Interviews" ? "See interviews" : "See assignments", page: agenda[0].page };
   }
   const recent = scores.slice(0, 5).reverse();
   return (
@@ -93,7 +100,7 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
           {tasks.error || events.error ? <p role="alert">{tasks.error || events.error}</p> : !tasks.data || !events.data ? <Loading /> : !agenda.length ? <p>No upcoming deadlines or events.</p> : (
             <ul className="plain-list">{agenda.slice(0, 4).map((e) => (
               <li key={e.page + e.id}><button onClick={() => go(e.page)}>
-                {e.page === "Calendar" ? <CalendarDays aria-hidden="true" /> : <ClipboardList aria-hidden="true" />}
+                {e.page === "Calendar" ? <CalendarDays aria-hidden="true" /> : e.page === "Interviews" ? <Video aria-hidden="true" /> : <ClipboardList aria-hidden="true" />}
                 <span><strong>{e.title}</strong><small>{when(new Date(e.at).toISOString())}, in {until(e.at, now)}</small></span>
               </button></li>
             ))}</ul>

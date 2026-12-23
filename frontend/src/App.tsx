@@ -11,9 +11,11 @@ import Dashboard from "./Dashboard";
 import InitialAdminSetup from "./InitialAdminSetup";
 import NotificationCentre, { NotificationBell, useInbox } from "./Notifications";
 import { address, groups, pageFromAddress, pages, primary, type Page } from "./pages";
+import { Avatar, PhotoProvider } from "./photos";
 import Scene from "./Scene";
 import { Aperture, Loading, Modal, PasswordField } from "./ui";
 import "./experience.css";
+import "./studio.css";
 const Campus = lazy(() => import("./Campus"));
 const Notebook = lazy(() => import("./Notebook"));
 
@@ -372,7 +374,7 @@ export default function App() {
   };
   if (invitationToken() || resetToken()) return <main className="center stack"><h1>{resetToken() ? "Password link" : "Teacher invitation"}</h1><p>Sign out of your current account before using this link.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
   if (window.location.pathname === "/admin" && user.role !== "admin") return <main className="solo-page"><section className="panel stack"><h1>Administrator sign in</h1><p>You are signed in as a {user.role}. Sign out to use an administrator account.</p><button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out</button><a href="/">Return to Iris</a></section></main>;
-  if (user.role === "admin") return window.location.pathname === "/admin" ? <Administration user={user} signOut={signOut} /> : <main className="solo-page"><section className="panel stack"><h1>Iris administration</h1><p>Your administrator workspace is at its own address.</p><a href="/admin">Open administration</a></section></main>;
+  if (user.role === "admin") return window.location.pathname === "/admin" ? <PhotoProvider><Administration user={user} signOut={signOut} /></PhotoProvider> : <main className="solo-page"><section className="panel stack"><h1>Iris administration</h1><p>Your administrator workspace is at its own address.</p><a href="/admin">Open administration</a></section></main>;
   const teacher = user.role === "teacher";
   function go(next: Page) {
     showMenu(false);
@@ -384,6 +386,7 @@ export default function App() {
   }
   const { about, teacher: aboutForTeachers } = pages[page];
   return (
+    <PhotoProvider>
     <div className={"workspace" + (locked ? " focus" : "")}>
       {!locked && <SkipLink to="workspace-main">Skip to main content</SkipLink>}
       {!locked && (
@@ -407,7 +410,7 @@ export default function App() {
           </nav>
           <div className="account">
             <button className="account-link" aria-label={`Account, ${user.name}`} aria-current={page === "Account" ? "page" : undefined} onClick={() => go("Account")}>
-              <b aria-hidden="true">{user.name[0].toUpperCase()}</b>
+              <Avatar email={user.email} name={user.name} />
               <span><strong>{user.name}</strong><small>{user.role}</small></span>
             </button>
             <button className="icon-button" title="Sign out" aria-label="Sign out" onClick={() => signOut().catch((problem) => message(problem.message))}><LogOut aria-hidden="true" /></button>
@@ -445,5 +448,6 @@ export default function App() {
       </main>
       {finding && !locked && <QuickFind go={go} close={() => find(false)} teacher={teacher} />}
     </div>
+    </PhotoProvider>
   );
 }

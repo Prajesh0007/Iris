@@ -26,6 +26,12 @@
   --danger-ink: #a83029;
   --danger-wash: #fdecea;
   --quiet: #7d89a6;
+  /* Attendance marks keep the colours everyone expects, always beside a word or a date. */
+  --present: #86d3a8;
+  --late: #f5d06a;
+  --absent: #f29b93;
+  --excused: #c6cede;
+  --mark-ink: #1f2a48;
   --rim: #ffffff;
   --lift: 0 0 0 1px rgb(68 90 160 / 0.07), 0 12px 32px -22px rgb(52 78 160 / 0.32);
   --lift-high: 0 0 0 1px rgb(68 90 160 / 0.08), 0 30px 64px -30px rgb(52 78 160 / 0.42);
@@ -193,9 +199,14 @@ input[type="file"]::file-selector-button { margin-right: 12px; padding: 5px 13px
 .muted-line { display: flex; align-items: center; gap: 9px; }
 .loading { display: flex; align-items: center; gap: 10px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 99px; background: var(--raised); color: var(--ink); font-size: 14px; font-weight: 640; white-space: nowrap; }
-.pill.warning, .status-late { background: var(--caution-wash); color: var(--caution-ink); }
-.pill.danger, .status-absent { background: var(--danger-wash); color: var(--danger-ink); }
-.status-excused { background: var(--raised); color: var(--muted); }
+.pill.good { background: var(--accent-wash); color: var(--accent-ink); }
+.pill.warning { background: var(--caution-wash); color: var(--caution-ink); }
+.pill.danger { background: var(--danger-wash); color: var(--danger-ink); }
+.pill:is(.status-present, .status-late, .status-absent, .status-excused) { color: var(--mark-ink); }
+.status-present { background: var(--present); }
+.status-late { background: var(--late); }
+.status-absent { background: var(--absent); }
+.status-excused { background: var(--excused); }
 .clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .empty { display: grid; justify-items: center; gap: 10px; padding: 56px 24px; text-align: center; border: 1px dashed var(--edge); border-radius: 16px; }
 .empty > svg { width: 44px; height: 44px; color: var(--quiet); stroke-width: 1.5; }
@@ -274,7 +285,7 @@ summary::before { content: ""; width: 7px; height: 7px; margin: 0 2px; border: s
 .reference span { position: absolute; bottom: 100%; left: 0; transform: translateX(-50%); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .reference span.before { transform: translateX(-85%); }
 .chart-tip { position: absolute; z-index: 5; bottom: calc(100% - 34px); padding: 6px 11px; border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: var(--lift-high); font-size: 14px; white-space: nowrap; pointer-events: none; }
-.trend .chart-tip { transform: translate(-50%, calc(-100% + 20px)); bottom: auto; top: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.trend .chart-tip { transform: translate(-50%, -14px); max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .trend svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .trend-dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); transform: translate(-50%, 50%); }
@@ -288,9 +299,14 @@ summary::before { content: ""; width: 7px; height: 7px; margin: 0 2px; border: s
 .status-bar { display: flex; gap: 2px; width: 100%; min-width: 110px; height: 9px; }
 .status-bar i { flex-basis: 0; border-radius: 3px; }
 .tone-good { background: var(--accent); }
-.tone-late { background: var(--caution); }
 .tone-bad { background: var(--alarm); }
 .tone-neutral { background: var(--quiet); }
+.tone-present, .mark-present { --mark: var(--present); }
+.tone-late, .mark-late { --mark: var(--late); }
+.tone-absent, .mark-absent { --mark: var(--absent); }
+.tone-excused, .mark-excused { --mark: var(--excused); }
+.tone-none { --mark: var(--raised); }
+:is(.tone-present, .tone-late, .tone-absent, .tone-excused, .tone-none) { background: var(--mark); }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--muted); }
 .legend li { display: flex; align-items: center; gap: 7px; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; }

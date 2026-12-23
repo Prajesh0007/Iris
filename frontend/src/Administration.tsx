@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { ClipboardList, Copy, Database, KeyRound, LayoutGrid, LogOut, MailPlus, Megaphone, ShieldCheck, Users, Search } from "lucide-react";
 import { api, useData, type User } from "./api";
 import { Columns } from "./charts";
+import { Avatar } from "./photos";
 import { Aperture, Loading, PasswordField, Stat } from "./ui";
 import "./administration.css";
 
@@ -221,7 +222,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
                     account.role === "student" ? "promote_teacher" : "demote_student", "suspend",
                   ];
                   return <tr key={account.id}>
-                    <td data-label="Account"><strong>{account.name}</strong><small>{account.email}</small></td>
+                    <td data-label="Account"><span className="person"><Avatar email={account.email} name={account.name} /><span><strong>{account.name}</strong><small>{account.email}</small></span></span></td>
                     <td data-label="Role" className="admin-role">{account.role}</td>
                     <td data-label="Access"><Status value={account.suspended ? "Suspended" : account.approved ? "Active" : "Pending"} /></td>
                     <td data-label="Actions"><div className="admin-actions">

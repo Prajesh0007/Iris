@@ -1,3 +1,4 @@
+import { PhotoField } from "./photos";
 import { useState } from "react";
 import { Laptop, Monitor, Moon, Smartphone, Sun } from "lucide-react";
 import { api, useData, when, type User } from "./api";
@@ -77,6 +78,7 @@ export default function Account({ user }: { user: User }) {
       <section className="panel stack">
         <h2>{user.name}</h2>
         <p>{user.email}</p>
+        <PhotoField email={user.email} name={user.name} />
         <p>Signed in as a {user.role}. Ask an administrator to change your name, email or role.</p>
         <fieldset className="segmented">
           <legend>Appearance</legend>

@@ -69,6 +69,29 @@ Teachers can also set exam conditions. All of them are optional.
 
 These tools use tables that are added separately. See "Turning on the campus tools" in [ADMINISTRATION.md](ADMINISTRATION.md). Until then Iris keeps working and hides them.
 
+### Code questions and the compiler
+
+A code question has a language, optional starting code and up to 20 tests. Students run their program as often as they like and check it against the sample tests. Hidden tests are never sent to students. They run when the teacher opens the answer and chooses **Run all tests**, so a student cannot fake a result, and the teacher still decides the marks.
+
+Python (Pyodide) and JavaScript run in the browser, in `frontend/public/runner`. The runner is a sandboxed frame without an origin: programs in it cannot read Iris, use the signed-in session or reach the internet, and they stop after 10 seconds. The policies for it are in `vercel.json` and `nginx.conf`.
+
+C, C++ and Java need a [Judge0](https://judge0.com) compiler service, hosted by you or bought. Student code in those languages is sent to it. Set these on the backend and redeploy:
+
+| Variable | Value |
+| --- | --- |
+| `JUDGE0_URL` | The service address, for example `https://judge0-ce.p.rapidapi.com` |
+| `JUDGE0_KEY` | Its key, stored as a secret |
+
+Until then, students can write and hand in those languages but not run them.
+
+### Live interviews
+
+A teacher schedules one student, adds a Google Meet, Zoom or Teams link, and both open the same room. It shows the current question, a timer and a shared code editor that one person holds at a time. Private notes stay with the teacher. The room is read every two seconds, so it needs no extra service.
+
+### Photos
+
+Each person adds one photo in **Account** and it appears wherever their name does. Only they, teachers of a class they are in and administrators can load it. Pictures are redrawn in the browser before they are sent, which makes them smaller and removes the location a phone stores in them.
+
 ## Upgrade and deployment
 
 - Old sessions are invalid. Previously self-assigned teachers require approval. Production also requires approval for existing students. Rotate database credentials from earlier deployments and remove any obsolete secrets.

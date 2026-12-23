@@ -17,7 +17,7 @@
 .switch:has(button:last-child[aria-pressed="true"])::before { translate: 100% 0; }
 .switch button { position: relative; border: 0; background: none; color: var(--muted); text-transform: capitalize; }
 .switch button[aria-pressed="true"] { color: var(--ink); }
-.forgot p { margin-top: 8px; font-size: 14px; }
+.forgot p { margin-block: 8px 12px; font-size: 14px; }
 .workspace-guide { grid-column: 1 / -1; background: var(--ground); }
 .guide-heading { max-width: 1240px; margin: auto; padding: clamp(110px, 22vh, 220px) 28px 0; }
 .guide-heading h2, .guide-end h2 { font-size: clamp(38px, 6.4vw, 96px); font-weight: 460; line-height: 1.04; letter-spacing: -0.045em; max-width: 13ch; }

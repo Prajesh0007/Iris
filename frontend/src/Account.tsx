@@ -96,7 +96,7 @@ export function resetToken() {
   return new URLSearchParams(window.location.hash.slice(1)).get("password-reset");
 }
 
-/** Redeems the private link an administrator sends to someone who is locked out. */
+/** Redeems the private link emailed or sent by an administrator to someone who is locked out. */
 export function PasswordReset({ token, finish }: { token: string; finish: () => void }) {
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -122,7 +122,7 @@ export function PasswordReset({ token, finish }: { token: string; finish: () => 
               clear(); complete(true);
             } catch (problem) { fail(problem.message); } finally { wait(false); }
           }}>
-            <p>Your administrator’s link works once, for 24 hours.</p>
+            <p>This link works once, for 24 hours.</p>
             <label>Email address<input name="email" type="email" autoComplete="username" spellCheck={false} required maxLength={254} /></label>
             <PasswordField name="password" label="New password" autoComplete="new-password" placeholder="At least 12 characters" />
             <PasswordField name="repeat" label="New password again" autoComplete="new-password" />

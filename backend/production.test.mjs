@@ -35,7 +35,7 @@ test("Vercel-mode readiness on an isolated database", async (t) => {
 
   const health = await request("health");
   assert.equal(health.status, 200);
-  assert.deepEqual(await (await request("config")).json(), { maxUploadBytes: 3_000_000 });
+  assert.deepEqual(await (await request("config")).json(), { maxUploadBytes: 3_000_000, email: false });
   assert.equal((await request("internal/maintenance")).status, 401);
 
   const teacher = await account("educator@example.org", "teacher");

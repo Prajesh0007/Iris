@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AfterValidator, EmailStr, Field
 
 import features
+import mail
 from db import DB, Model, Title, check, engine, env, uid
 
 router = APIRouter(prefix="/auth")
@@ -309,6 +310,43 @@ def change_password(data: PasswordChange, user: Account, db: DB, request: Reques
     release_login_limit(bucket)
 
 
+def new_reset_token(db, user_id):
+    """Replace any earlier password link. Only a digest of the token is stored."""
+    token = secrets.token_urlsafe(32)
+    db.run("DELETE FROM password_resets WHERE user_id=%s", user_id)
+    db.run("""INSERT INTO password_resets(user_id,token_digest,created_at,expires_at)
+        VALUES(%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 24 HOUR))""", user_id, digest(token))
+    return token
+
+
+class ForgottenPassword(Model):
+    email: Email
+
+
+@router.post("/forgot", status_code=204)
+def forgot_password(data: ForgottenPassword, request: Request, db: DB):
+    """Email a password link. The answer is the same whether or not the account exists."""
+    auth_limit("forgot", address(request), 5)
+    auth_limit("forgot-email", data.email, 3)
+    check(mail.enabled(), 503, "Ask your Iris administrator for a password link.")
+    features.require(db)
+    user = db.one(
+        "SELECT id,email FROM users WHERE email=%s AND role<>'admin' AND NOT suspended FOR UPDATE",
+        data.email,
+    )
+    if user:
+        token = new_reset_token(db, user["id"])
+        # Release the account before waiting for the mail server.
+        db.run("COMMIT")
+        mail.send(
+            user["email"],
+            "Choose a new Iris password",
+            "Someone asked to reset the password for your Iris account. If it was you, open this link"
+            " within 24 hours. It works once. If it wasn't you, ignore this email: your password has not changed.",
+            "password-reset=" + token,
+        )
+
+
 class PasswordReset(Model):
     token: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
     email: Email
@@ -317,7 +355,7 @@ class PasswordReset(Model):
 
 @router.post("/reset", status_code=204)
 def reset_password(data: PasswordReset, request: Request, db: DB):
-    """Redeem a single-use link issued by an administrator."""
+    """Redeem a single-use link that was emailed or issued by an administrator."""
     auth_limit("reset", address(request), 10)
     features.require(db)
     row = db.one(

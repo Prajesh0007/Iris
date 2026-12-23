@@ -100,7 +100,7 @@ The browser test starts an isolated API on 3199 and Vite on 5184. Install Chromi
 
 Create a Google OAuth client of type **Web application** and add each frontend origin under **Authorized JavaScript origins**. Set `GOOGLE_CLIENT_ID` on the FastAPI service to that client ID. Include `https://iris-smoky-rho.vercel.app` if deploying to that origin. The Google Identity Services button appears when this setting is available. Google-only student accounts follow the same administrator approval policy as password accounts. Existing users sign in first and use **Account connections** to link Google. Teachers receive their role through administrator approval.
 
-The frontend and `/api` need to share an origin. Configure the FastAPI service with the existing MariaDB/MySQL host, port, username, password and database. Apply the schema before accepting traffic. On a persistent service it is initialized at startup. For serverless deployment run the schema migration explicitly with `cd backend && .venv/bin/python -c 'from db import migrate; migrate()'` and use a scheduled worker for unattended exam expiry.
+The frontend and `/api` need to share an origin. Configure the FastAPI service with the existing MariaDB/MySQL host, port, username, password and database. Apply the schema before accepting traffic. On a persistent service it is initialized at startup. For serverless deployment create the base schema explicitly with `cd backend && .venv/bin/python -c 'from db import migrate; migrate()'` before the first release. Later additions are applied as the application starts. Email is optional and described in ADMINISTRATION.md.
 
 For a deployed instance, check `/api/health` before testing registration. A JSON 503 indicates missing database configuration, connectivity, or schema. Verify the Vercel backend has `DB_HOST`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` set and can reach the database on `DB_PORT` (3306 by default). Apply the schema and redeploy. An HTML or plain-text response indicates the request has not returned an Iris API response. Check the matching deployment and function logs.
 
@@ -183,9 +183,10 @@ configured database environment variables and the normalized migration must
 be applied to the database before release. The public health endpoint checks
 the migration version, not just the connection.
 
-Persistent servers retain their background cleanup task. Serverless requests
-reconcile expired attempts when an authorized student or teacher opens the
-catalog, progress or results. For unattended expiry and session cleanup,
+Persistent servers retain their background cleanup task. A serverless instance
+finishes expired attempts, removes old sessions and adds any missing campus
+tables as it starts, and reconciles expired attempts when an authorized student
+or teacher opens the catalog, progress or results. For cleanup at fixed times,
 configure a scheduled GET to /api/internal/maintenance and provision
 CRON_SECRET as an environment secret. The endpoint requires an exact
 Authorization: Bearer token and is disabled when the secret is absent.

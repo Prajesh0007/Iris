@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { apiClient, startTestServer } from "./test-server.mjs";
+import { apiClient, pythonExecutable, startTestServer } from "./test-server.mjs";
 
 const port = 3180;
 const tables = ["notifications", "notebook_entries", "session_details", "password_resets", "exam_policies", "attempt_signals", "work_reviews"];
 
 test("Release works before the database upgrade, and an administrator can apply it", async (t) => {
-  const { db } = await startTestServer(t, port);
+  const { db, database } = await startTestServer(t, port);
   // Recreate the state of a deployment whose database still has the previous schema.
   for (const table of tables) await db.query("DROP TABLE " + table);
   await db.query("DELETE FROM schema_migrations WHERE version='2026-12-campus-v2'");
@@ -116,5 +117,18 @@ test("Release works before the database upgrade, and an administrator can apply 
     assert.equal(inbox.unread, 1);
     assert.equal(inbox.items[0].title, "Holiday");
     assert.equal((await teacher("notifications")).unread, 0);
+  });
+
+  await t.test("a serverless instance adds the tables and clears old sessions as it starts", async () => {
+    for (const table of tables) await db.query("DROP TABLE " + table);
+    await db.query("DELETE FROM schema_migrations WHERE version='2026-12-campus-v2'");
+    await db.query("INSERT INTO sessions(digest,user_id,expires) SELECT REPEAT('0',64),id,'2020-01-01' FROM users LIMIT 1");
+    const [before] = await db.query("SELECT COUNT(*) total FROM submissions");
+    for (let start = 0; start < 2; start++)
+      execFileSync(pythonExecutable, ["-c", "import server; server.catch_up()"], { env: { ...process.env, DB_NAME: database } });
+    for (const table of tables) await db.query("SELECT 1 FROM " + table);
+    const [[old]] = await db.query("SELECT COUNT(*) total FROM sessions WHERE digest=REPEAT('0',64)");
+    assert.equal(old.total, 0);
+    assert.deepEqual((await db.query("SELECT COUNT(*) total FROM submissions"))[0], before);
   });
 });

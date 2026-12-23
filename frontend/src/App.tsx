@@ -36,6 +36,8 @@ function Auth({ done }: { done: (u: User) => void }) {
     [error, setError] = useState(""),
     [invite, setInvite] = useState(invitationToken);
   const [reset, setReset] = useState(resetToken);
+  const [sentTo, setSentTo] = useState("");
+  const { data: config } = useData<{ email: boolean }>("config");
   if (reset) return <PasswordReset token={reset} finish={() => setReset(null)} />;
   if (invite) return <TeacherInvitation token={invite} finish={() => { setInvite(null); choose("teacher"); }} />;
   return (
@@ -145,7 +147,17 @@ function Auth({ done }: { done: (u: User) => void }) {
           {!create && (
             <details className="forgot">
               <summary>Forgot your password?</summary>
-              <p>Ask your Iris administrator for a password link. It lets you choose a new password and works once.</p>
+              {config?.email ? <>
+                <p role="status">{sentTo ? `If ${sentTo} has an Iris account, a link is on its way. It works once, for 24 hours. If nothing arrives, check your spam folder or ask your administrator.` : "Type your email address above and Iris will send you a link to choose a new password."}</p>
+                <button type="button" disabled={busy} onClick={async (event) => {
+                  const field = event.currentTarget.form!.elements.namedItem("email") as HTMLInputElement;
+                  if (!field.reportValidity()) return;
+                  setBusy(true); setError("");
+                  try { await api("auth/forgot", { email: field.value }); setSentTo(field.value); }
+                  catch (problem) { setError(problem.message); }
+                  finally { setBusy(false); }
+                }}>Email me a link</button>
+              </> : <p>Ask your Iris administrator for a password link. It lets you choose a new password and works once.</p>}
             </details>
           )}
         </form>

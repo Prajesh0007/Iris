@@ -134,11 +134,11 @@ export default function Administration({ user, signOut }: { user: User; signOut:
     const email = new FormData(form).get("email");
     setLink("");
     void perform(async () => {
-      const result = await api<{ token: string }>("admin/invitations", { email });
+      const result = await api<{ token: string; emailed: boolean }>("admin/invitations", { email });
       const url = new URL("/", window.location.origin);
       url.hash = `teacher-invitation=${result.token}`;
       setLink(url.toString());
-      setNotice("Invitation created. Share its private link with the teacher at their verified email address.");
+      setNotice(result.emailed ? `Invitation emailed to ${email}. You can also share the link below.` : "Invitation created. Share its private link with the teacher at their verified email address.");
       form.reset(); invitations.reload();
     });
   }

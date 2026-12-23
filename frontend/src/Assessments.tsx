@@ -453,7 +453,9 @@ function Session({
   const finished = useRef(false);
   const { questions } = attempt;
   const q = questions[index];
-  const count = questions.filter((p) => answered(answers[p.id])).length;
+  // Untouched starting code is not an answer yet.
+  const done = (p: Question) => answered(answers[p.id]) && answers[p.id] !== p.starter;
+  const count = questions.filter(done).length;
 
   function changeWork(next: AttemptWork) {
     latest.current = next;
@@ -525,18 +527,24 @@ function Session({
   }, [seconds]);
   useEffect(() => {
     if (!attempt.trackFocus) return;
-    let left = 0;
+    let left = 0, reported = false, timer = 0;
+    const report = (body: object) => { api("attempts/" + attempt.id + "/departure", body).catch(() => {}); };
     // Page visibility only. Iris never sees what was opened instead.
     const onVisibility = () => {
-      if (document.hidden) left = Date.now();
-      else if (left && !finished.current) {
+      clearTimeout(timer);
+      if (document.hidden) {
+        left = Date.now();
+        // Reported while away, so someone who never comes back is counted too.
+        timer = window.setTimeout(() => { if (!finished.current) { reported = true; report({ seconds: 0 }); } }, 2000);
+      } else if (left && !finished.current) {
         const away = Math.round((Date.now() - left) / 1000);
         left = 0;
-        if (away >= 2) api("attempts/" + attempt.id + "/departure", { seconds: Math.min(away, 21600) }).catch(() => {});
+        if (away >= 2) report({ seconds: Math.min(away, 21600), returned: reported });
+        reported = false;
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, [attempt.id, attempt.trackFocus]);
   useEffect(() => {
     if (work === saved.current) {
@@ -716,13 +724,13 @@ function Session({
                 key={p.id}
                 aria-pressed={index === i}
                 className={
-                  (answered(answers[p.id]) ? "answered " : "") +
+                  (done(p) ? "answered " : "") +
                   (flags.includes(p.id) ? "review-mark" : "")
                 }
                 aria-label={
                   "Question " +
                   (i + 1) +
-                  (answered(answers[p.id]) ? ", answered" : ", unanswered") +
+                  (done(p) ? ", answered" : ", unanswered") +
                   (flags.includes(p.id) ? ", marked for review" : "")
                 }
                 onClick={() => move(i)}

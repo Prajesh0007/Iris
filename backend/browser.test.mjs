@@ -350,6 +350,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await page.getByLabel("Expected output " + n, { exact: true }).fill(output);
   }
   assert.ok(await page.getByRole("checkbox", { name: "Hidden" }).nth(1).isChecked(), "later tests start hidden");
+  await page.getByText("Record when students leave the page").click();
   await click("Publish exam");
   await teacher.see("Practical");
   await student.open("Exams");
@@ -360,6 +361,16 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.page.getByText("1 of 1 tests passed").waitFor({ timeout: 60000 });
   await student.see("Saved");
   await student.fit();
+  // Leaving is reported while the student is still away, and coming back adds the time.
+  const look = (hidden) => student.page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  for (const [hidden, returned] of [[true, undefined], [false, true]]) {
+    const report = student.page.waitForRequest("**/departure");
+    await look(hidden);
+    assert.equal((await report).postDataJSON().returned, returned);
+  }
   await student.click("Submit exam");
   await click("Results");
   await page.locator(".record", { hasText: "Practical" }).click();

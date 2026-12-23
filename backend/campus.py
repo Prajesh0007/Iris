@@ -317,13 +317,13 @@ def record(data: Roll, user: Teacher, db: DB):
             data.classId, data.date, data.period,
         )
     }
-    db.run(
-        "DELETE FROM attendance WHERE class_id=%s AND date=%s AND period=%s",
-        data.classId,
-        data.date,
-        data.period,
-    )
     if members:
+        # Only today's members are on the roll. Marks of students who have left are kept.
+        places = ",".join(["%s"] * len(members))
+        db.run(
+            f"DELETE FROM attendance WHERE class_id=%s AND date=%s AND period=%s AND student_email IN ({places})",
+            data.classId, data.date, data.period, *members,
+        )
         db.conn.exec_driver_sql(
             "INSERT INTO attendance(id,class_id,student_email,date,period,status) VALUES(%s,%s,%s,%s,%s,%s)",
             [

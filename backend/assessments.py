@@ -536,6 +536,8 @@ def start(key: str, data: Start, user: Student, db: DB):
 
 class Departure(Model):
     seconds: StrictInt = Field(ge=0, le=21600)
+    # The page reports leaving at once, then the time away if the student comes back.
+    returned: bool = False
 
 
 @router.post("/attempts/{key}/departure", status_code=204)
@@ -554,10 +556,11 @@ def departure(key: str, data: Departure, user: Student, db: DB):
     )
     db.run(
         """INSERT INTO attempt_signals(attempt_id,departures,away_seconds) VALUES(%s,1,%s)
-        ON DUPLICATE KEY UPDATE departures=LEAST(departures+1,9999),
+        ON DUPLICATE KEY UPDATE departures=LEAST(departures+%s,9999),
           away_seconds=LEAST(away_seconds+VALUES(away_seconds),86400)""",
         key,
         data.seconds,
+        0 if data.returned else 1,
     )
 
 
@@ -631,6 +634,7 @@ def write(
         answer = saved.get(q["id"])
         earned = None
         correct = None
+        partly = False
         if q["type"] == "mcq":
             correct = answer == q["correctOptionIndex"]
             earned = q["points"] if correct else 0
@@ -644,10 +648,12 @@ def write(
             expected = set(q["correctOptionIndexes"])
             correct = selected == expected
             earned = q["points"] if correct else 0
-            if q["scoring"] == "partial" and selected <= expected:
+            partly = q["scoring"] == "partial" and bool(selected) and selected <= expected
+            if partly:
                 earned = q["points"] * len(selected) // len(expected)
             answer = "\n".join(q["options"][index] for index in sorted(selected))
-        if earned == 0 and answer and not correct:
+        # A partly right answer can round down to nothing, but it is not a wrong answer.
+        if earned == 0 and answer and not correct and not partly:
             earned = -q.get("penalty", 0)
         details.append(
             {

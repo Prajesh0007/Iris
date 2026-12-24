@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, CalendarClock, Pencil, Plus, Trash2, Video } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, ApiError, useData, when, because } from "./api";
 import { Workbench } from "./Code";
 import { localDate } from "./Composer";
 import { Avatar } from "./photos";
@@ -47,7 +47,7 @@ function Planner({ room, close }: { room?: Room; close: () => void }) {
         minutes: Number(f.get("minutes")), meetingUrl: String(f.get("meetingUrl")).trim(), language: f.get("language") || null, prompts: prompts.map((p) => p.text),
       }, room ? "PUT" : "POST");
       close();
-    } catch (problem) { fail(problem.message); wait(false); }
+    } catch (problem) { fail(because(problem)); wait(false); }
   }
   return (
     <form className="stack live-form" onSubmit={save}>
@@ -116,7 +116,7 @@ export function LiveList({ list, teacher, open, edit, changed }: { list: Entry[]
                   <button className="icon-button" aria-label={"Edit " + entry.title} onClick={() => edit(entry.id)}><Pencil aria-hidden="true" /></button>
                   <button className="icon-button" aria-label={"Cancel " + entry.title} onClick={async () => {
                     if (!confirm("Cancel this interview and tell the student?")) return;
-                    try { fail(""); await api("live/" + entry.id, {}, "DELETE"); changed(); } catch (problem) { fail(problem.message); }
+                    try { fail(""); await api("live/" + entry.id, {}, "DELETE"); changed(); } catch (problem) { fail(because(problem)); }
                   }}><Trash2 aria-hidden="true" /></button>
                 </span>}
               </div>
@@ -139,7 +139,7 @@ function Finish({ room, done }: { room: Room; done: () => void }) {
       try {
         await api("live/" + room.id + "/finish", { ...Object.fromEntries(Object.keys(skills).map((skill) => [skill, Number(f.get(skill))])), feedback: f.get("feedback"), share: f.has("share") });
         done();
-      } catch (problem) { fail(problem.message); } finally { wait(false); }
+      } catch (problem) { fail(because(problem)); } finally { wait(false); }
     }}>
       <h2>{room.state === "ended" ? "Outcome" : "Finish and give feedback"}</h2>
       {Object.entries(skills).map(([skill, name]) => (
@@ -179,8 +179,8 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
       if (unsent.current[field] === value) delete unsent.current[field];
     } catch (problem) {
       // Refused, for example because the other person has the editor. Anything else is tried again.
-      if ([400, 403, 404, 409].includes(problem.status)) delete unsent.current[field];
-      fail(problem.message);
+      if (problem instanceof ApiError && [400, 403, 404, 409].includes(problem.status)) delete unsent.current[field];
+      fail(because(problem));
     }
     setSaved(unsent.current.code === undefined);
   }
@@ -196,7 +196,7 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
       // Never replace what this person is still typing.
       if (unsent.current.code === undefined || next.editor !== side || next.state !== "live") { delete unsent.current.code; setCode(next.code); }
       fail("");
-    } catch (problem) { if (active.current) fail(problem.message); }
+    } catch (problem) { if (active.current) fail(because(problem)); }
   }
   const waiting = room?.state !== "live";
   useEffect(() => {
@@ -206,7 +206,7 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
     return () => { active.current = false; clearInterval(timer); flush(); };
   }, [id, waiting]);
   async function change(body: object) {
-    try { fail(""); await api("live/" + id + "/change", body); await refresh(); } catch (problem) { fail(problem.message); }
+    try { fail(""); await api("live/" + id + "/change", body); await refresh(); } catch (problem) { fail(because(problem)); }
   }
   function type(value: string) {
     unsent.current.code = value;
@@ -241,7 +241,7 @@ export function LiveRoom({ id, teacher, back }: { id: string; teacher: boolean; 
             <section className="panel stack">
               <h2>{start > now ? `Starts in ${until(start, now)}` : "Ready to start"}</h2>
               <p>{teacher ? "Join the video call, check the student is here, then start. They see the first question straight away." : "Join the video call. The first question appears here when your teacher starts."}</p>
-              {teacher && <div><button className="primary" onClick={async () => { try { fail(""); await api("live/" + id + "/start", {}); await refresh(); } catch (problem) { fail(problem.message); } }}>Start interview</button></div>}
+              {teacher && <div><button className="primary" onClick={async () => { try { fail(""); await api("live/" + id + "/start", {}); await refresh(); } catch (problem) { fail(because(problem)); } }}>Start interview</button></div>}
             </section>
           )}
           {room.state === "ended" && !teacher && (room.feedback !== undefined && room.scores ? (

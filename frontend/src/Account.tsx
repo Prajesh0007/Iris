@@ -2,7 +2,7 @@ import { PhoneAlerts } from "./PhoneAlerts";
 import { PhotoField } from "./photos";
 import { useState } from "react";
 import { Laptop, Monitor, Moon, Smartphone, Sun } from "lucide-react";
-import { api, useData, when, type User } from "./api";
+import { api, useData, when, type User, because } from "./api";
 import GoogleLogin from "./GoogleLogin";
 import { Aperture, Loading, PasswordField, useTheme, type Theme } from "./ui";
 
@@ -26,7 +26,7 @@ function ChangePassword({ changed }: { changed: () => void }) {
           form.reset();
           say("Password changed. Your other devices have been signed out.");
           changed();
-        } catch (problem) { fail(problem.message); } finally { wait(false); }
+        } catch (problem) { fail(because(problem)); } finally { wait(false); }
       }}>
         <h2>Change password</h2>
         <PasswordField name="current" label="Current password" autoComplete="current-password" minLength={1} />
@@ -44,7 +44,7 @@ function Devices({ data, error, reload }: { data?: Device[]; error?: string; rel
   const [failure, fail] = useState("");
   const revoke = async (id?: string) => {
     fail("");
-    try { await api("auth/sessions/revoke", id ? { id } : {}); reload(); } catch (problem) { fail(problem.message); }
+    try { await api("auth/sessions/revoke", id ? { id } : {}); reload(); } catch (problem) { fail(because(problem)); }
   };
   return (
     <section className="panel stack">
@@ -124,7 +124,7 @@ export function PasswordReset({ token, finish }: { token: string; finish: () => 
             try {
               await api("auth/reset", { token, email: data.get("email"), password: data.get("password") });
               clear(); complete(true);
-            } catch (problem) { fail(problem.message); } finally { wait(false); }
+            } catch (problem) { fail(because(problem)); } finally { wait(false); }
           }}>
             <p>This link works once, for 24 hours.</p>
             <label>Email address<input name="email" type="email" autoComplete="username" spellCheck={false} required maxLength={254} /></label>

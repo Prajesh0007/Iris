@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { BookOpen, Download, ExternalLink, FileText, Image, Link2, Star, Trash2, Video } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, useData, when, because } from "./api";
 import { Audience } from "./Composer";
 import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
@@ -59,7 +59,7 @@ export default function Library({ teacher }: { teacher: boolean }) {
     const next = !saved(row);
     setStars((current) => ({ ...current, [row.id]: next }));
     try { fail(""); await api(`notes/${row.id}/saved`, { saved: next }, "PUT"); }
-    catch (problem) { setStars((current) => ({ ...current, [row.id]: !next })); fail(problem.message); }
+    catch (problem) { setStars((current) => ({ ...current, [row.id]: !next })); fail(because(problem)); }
   }
   return (
     <>

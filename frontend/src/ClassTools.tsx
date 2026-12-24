@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Copy, KeyRound } from "lucide-react";
-import { api } from "./api";
+import { api, because } from "./api";
 import type { Row } from "./records";
 import { Modal } from "./ui";
 
@@ -20,7 +20,7 @@ export function JoinClass({ joined }: { joined: () => void }) {
       try {
         const { name } = await api("classes/join", { code: new FormData(form).get("code") });
         form.reset(); say(`You’ve joined ${name}.`); joined();
-      } catch (problem) { fail(problem.message); } finally { wait(false); }
+      } catch (problem) { fail(because(problem)); } finally { wait(false); }
     }}>
       <label>Join a class with a code<input name="code" required minLength={8} maxLength={12} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="ABCD 2345" /></label>
       <button disabled={busy}>Join class</button>
@@ -39,7 +39,7 @@ export function ShareClass({ row, close, changed }: { row: Row; close: () => voi
   const [busy, wait] = useState(false);
   async function run(task: () => Promise<string>) {
     wait(true); fail(""); say("");
-    try { say(await task()); changed(); } catch (problem) { fail(problem.message); } finally { wait(false); }
+    try { say(await task()); changed(); } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
   return (
     <Modal title={"Share " + row.name} busy={busy} close={close}>

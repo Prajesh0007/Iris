@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-react";
-import { api, useData } from "./api";
+import { api, useData, because } from "./api";
 import { Chips, Empty, Loading, Section } from "./ui";
 
 type Slot = { weekday: number; period: number; starts: string; ends: string; room: string };
@@ -31,7 +31,7 @@ function Editor({ group, initial, close, saved }: { group: Class; initial: Slot[
     event.preventDefault();
     wait(true); fail("");
     try { await api(`classes/${group.id}/timetable`, { slots: slots.map(({ id: _, ...slot }) => slot) }, "PUT"); saved(); }
-    catch (problem) { fail(problem.message); wait(false); }
+    catch (problem) { fail(because(problem)); wait(false); }
   }
   return (
     <form className="stack record-form" onSubmit={save}>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CalendarOff, ImagePlus, Trash2 } from "lucide-react";
-import { api, useData } from "./api";
+import { api, useData, because } from "./api";
 import { Avatar, shrink } from "./photos";
 import { Chips, Empty, Loading } from "./ui";
 
@@ -35,7 +35,7 @@ export function MyLeave() {
           try {
             await api("leave", { startsOn: from, endsOn: f.get("to") || from, reason: f.get("reason"), ...(image ? { image } : {}) });
             ask(false); setImage(""); setFrom(""); reload();
-          } catch (problem) { fail(problem.message); } finally { wait(false); }
+          } catch (problem) { fail(because(problem)); } finally { wait(false); }
         }}>
           <p>It covers all your classes on these days. Any of your teachers can answer.</p>
           <div className="split">
@@ -49,7 +49,7 @@ export function MyLeave() {
               const file = event.target.files?.[0];
               event.target.value = "";
               if (!file) return;
-              try { fail(""); setImage(await shrink(file, 1600, 650_000)); } catch (problem) { fail(problem.message); }
+              try { fail(""); setImage(await shrink(file, 1600, 650_000)); } catch (problem) { fail(because(problem)); }
             }} /></label>
             {image && <button type="button" onClick={() => setImage("")}><Trash2 aria-hidden="true" />Remove photo</button>}
           </div>
@@ -63,7 +63,7 @@ export function MyLeave() {
           <span className={"pill" + (r.state === "approved" ? " good" : r.state === "declined" ? " danger" : "")}>{states[r.state]}</span>
           {r.state === "pending" && <button className="icon-button" aria-label={"Cancel request for " + dates(r)} onClick={async () => {
             if (!confirm("Cancel this request?")) return;
-            try { fail(""); await api("leave/" + r.id, {}, "DELETE"); reload(); } catch (problem) { fail(problem.message); }
+            try { fail(""); await api("leave/" + r.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
           }}><Trash2 aria-hidden="true" /></button>}
         </li>
       ))}</ul>}
@@ -80,7 +80,7 @@ export function LeaveRequests({ answered }: { answered: () => void }) {
   const [busy, wait] = useState(false);
   async function decide(request: Request, approve: boolean) {
     wait(true); fail("");
-    try { await api(`leave/${request.id}/decision`, { approve, note: notes[request.id] ?? "" }); reload(); answered(); } catch (problem) { fail(problem.message); } finally { wait(false); }
+    try { await api(`leave/${request.id}/decision`, { approve, note: notes[request.id] ?? "" }); reload(); answered(); } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
   const shown = data?.filter((r) => r.state === show) ?? [];
   return (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeft, Plus, RefreshCw, Search } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, useData } from "./api";
+import { api, useData, because } from "./api";
 import { Empty, Loading } from "./ui";
 
 export type Row = Record<string, any>;
@@ -60,11 +60,11 @@ export function Records({ path, noun, Icon, teacher, form, body, text, children,
     try {
       await api(editing ? path + "/" + editing.id : path, await body(values, editing), editing ? "PUT" : "POST");
       show(undefined); reload(); refresh?.();
-    } catch (problem) { fail(problem.message); } finally { wait(false); }
+    } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
   async function remove(row: Row, question: string) {
     if (!confirm(question)) return;
-    try { fail(""); await api(path + "/" + row.id, {}, "DELETE"); reload(); } catch (problem) { fail(problem.message); }
+    try { fail(""); await api(path + "/" + row.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
   }
   if (open)
     return (

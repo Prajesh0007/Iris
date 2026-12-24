@@ -9,6 +9,8 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
+/** What to tell the person. Anything can be thrown, not only an Error. */
+export const because = (problem: unknown) => (problem instanceof Error ? problem.message : "Something went wrong. Try again.");
 const tooSlow = "The server took too long to respond. Try again.";
 export async function api<T = any>(
   path: string,

@@ -473,6 +473,18 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await click("Save to my bank");
   await teacher.see("Saved to your bank.");
   await click("Publish exam");
+  // Right after creating it, and at any time later, a teacher can see what students get.
+  await teacher.see("“Drill” is published.");
+  await click("See what students get");
+  await teacher.see("Question 1 of 1, 1 point");
+  await page.getByRole("radio", { name: "3", exact: true }).check();
+  await page.getByRole("switch", { name: /Show the right answers/ }).check();
+  await teacher.see("B. 4");
+  await teacher.fit();
+  await page.locator(".paper-view").getByRole("button", { name: "Exams" }).click();
+  await click("View test: Drill");
+  await click("Whole paper");
+  await page.locator(".paper-view").getByRole("button", { name: "Exams" }).click();
   await newPaper("Essay");
   await click("From my question bank");
   await page.getByRole("checkbox", { name: /2 \+ 2/ }).check();
@@ -483,6 +495,12 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await essay.getByText("Marking guide (optional)").click();
   await essay.getByRole("button", { name: "Add part" }).click();
   await essay.getByLabel("What earns the marks").fill("Method");
+  await teacher.see("Every question is complete");
+  // Looking at the paper never loses what has been typed.
+  await click("View as a student");
+  await page.getByRole("heading", { name: "Essay", exact: true }).waitFor();
+  await click("Back to editing");
+  assert.equal(await page.locator("[name=title]").inputValue(), "Essay");
   await teacher.fit();
   await click("Publish exam");
   await student.open("Exams");
@@ -495,7 +513,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.see("Your best is 100%");
   await student.page.locator(".exam-card", { hasText: "Essay" }).getByRole("button").click();
   await student.click("Start exam");
-  await student.page.getByLabel("4", { exact: true }).check();
+  await student.page.getByRole("radio", { name: "4", exact: true }).check();
   await student.click("Next");
   await student.page.getByLabel("Your response").fill("Two pairs");
   await student.see("Saved");
@@ -508,7 +526,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await teacher.see("5 / 6");
   // Another attempt keeps the first result, marked as replaced.
   await teacher.open("Exams");
-  await page.locator(".exam-card", { hasText: "Essay" }).getByRole("button").click();
+  await page.locator(".exam-card", { hasText: "Essay" }).getByRole("button", { name: "Manage" }).click();
   await page.getByText("Extra time and second attempts").click();
   await page.locator(".allowance select").selectOption(email);
   await click("Allow another attempt");
@@ -516,6 +534,38 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await click("Close");
   await teacher.open("Results");
   await teacher.see("Earlier attempt");
+  await page.locator(".record", { hasText: "Essay" }).first().click();
+  await click("View test");
+  await page.getByRole("heading", { name: "2 + 2", exact: true }).waitFor();
+  await click("Back to marking");
+  // The overview: drag a card, move another with buttons, remove one, and find it all after a reload.
+  await teacher.open("Overview");
+  await teacher.see("Your tests");
+  await click("Arrange");
+  const card = (name) => page.locator(`[data-widget=${name}]`);
+  const spot = async (name) => { await page.waitForTimeout(600); return card(name).boundingBox(); };
+  const before = await spot("attention"), target = await spot("exams");
+  await page.mouse.move(before.x + 60, before.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(target.x + 60, target.y + 60, { steps: 8 });
+  await page.locator(".board-slot").waitFor();
+  await page.mouse.up();
+  const after = await spot("attention");
+  assert.ok(after.x < before.x - 200, "the dragged card moved left");
+  const pushed = await spot("exams");
+  assert.ok(pushed.x >= after.x + after.width || pushed.y >= after.y + after.height || pushed.y + pushed.height <= after.y, "nothing overlaps");
+  await click("Arrange Students");
+  await click("Remove: Students");
+  await click("Arrange Average score");
+  await click("Wider: Average score");
+  await click("Attendance by class");
+  await click("Save layout");
+  await card("classes").waitFor();
+  await page.reload();
+  await card("classes").waitFor();
+  assert.equal(await card("students").count(), 0);
+  assert.ok(Math.abs((await spot("attention")).x - after.x) < 3, "the layout is kept");
+  await teacher.fit();
   await teacher.open("Grades");
   await page.locator(".gradebook").waitFor();
   await teacher.fit();
@@ -528,7 +578,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.open("Interviews");
 
   await teacher.open("Exams");
-  await page.locator(".exam-card", { hasText: "Test exam" }).getByRole("button").click();
+  await page.locator(".exam-card", { hasText: "Test exam" }).getByRole("button", { name: "Manage" }).click();
   await click("Scores and questions");
   await teacher.see("How scores are spread");
   await teacher.see("Pass mark 60%");

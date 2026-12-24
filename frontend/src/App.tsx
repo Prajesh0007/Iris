@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, BookOpen, GraduationCap, LogOut, Menu, Search, X } from "lucide-react";
-import { api, ApiError, useData, type User } from "./api";
+import { api, ApiError, useData, type User, because } from "./api";
 import GoogleLogin from "./GoogleLogin";
 import { LandingHero, WorkspaceGuide } from "./Landing";
 import Account, { PasswordReset, resetToken } from "./Account";
@@ -70,7 +70,7 @@ function Auth({ done }: { done: (u: User) => void }) {
               }
               done(result.user);
             } catch (e) {
-              setError(e.message);
+              setError(because(e));
             } finally {
               setBusy(false);
             }
@@ -157,7 +157,7 @@ function Auth({ done }: { done: (u: User) => void }) {
                   if (!field.reportValidity()) return;
                   setBusy(true); setError("");
                   try { await api("auth/forgot", { email: field.value }); setSentTo(field.value); }
-                  catch (problem) { setError(problem.message); }
+                  catch (problem) { setError(because(problem)); }
                   finally { setBusy(false); }
                 }}>Email me a link</button>
               </> : <p>Ask your Iris administrator for a password link. It lets you choose a new password and works once.</p>}
@@ -199,7 +199,7 @@ function AdminAuth({ done }: { done: (u: User) => void }) {
             const data = Object.fromEntries(new FormData(event.currentTarget));
             done((await api<{ user: User }>("auth/login", { ...data, role: "admin" })).user);
           } catch (problem) {
-            setError(problem.message);
+            setError(because(problem));
           } finally {
             setBusy(false);
           }
@@ -331,6 +331,12 @@ export default function App() {
       window.removeEventListener("keydown", shortcut);
     };
   }, []);
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const chosen = nav.current?.querySelector<HTMLElement>("[aria-current=page]");
+    nav.current?.style.setProperty("--marker-top", (chosen?.offsetTop ?? 0) + "px");
+    nav.current?.style.setProperty("--marker-height", (chosen?.offsetHeight ?? 0) + "px");
+  }, [page, user, locked]);
   const pageRef = useRef(page);
   pageRef.current = page;
   useEffect(() => {
@@ -395,7 +401,7 @@ export default function App() {
       {!locked && (
         <aside className={menu ? "menu-open" : ""}>
           <Brand />
-          <nav aria-label="Workspace sections">
+          <nav aria-label="Workspace sections" ref={nav}>
             {groups.map((group) => (
               <div className="nav-group" key={group.name} role="group" aria-label={group.name}>
                 <span className="nav-title" aria-hidden="true">{group.name}</span>

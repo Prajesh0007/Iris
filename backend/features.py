@@ -1,7 +1,7 @@
 """Additive "campus" schema: notifications, notebook, session details, password
 links, assessment policies, coursework grading, code questions, live interviews,
 photos, record owners, practice tests, retakes, the question bank, shared classes,
-timetables, leave, discussions, grade weights, reminders, phone alerts and the extra
+timetables, leave, discussions, grade weights, reminders, phone alerts, dashboard layouts and the extra
 details of classes, notices, resources and notes.
 
 Every object here is a new table. Existing tables are never altered, so the
@@ -12,7 +12,7 @@ import re
 
 from db import DatabaseUnavailable, check, engine
 
-VERSION = "2026-12-campus-v5"
+VERSION = "2026-12-campus-v6"
 PENDING = "This feature needs a database update. Ask your Iris administrator to apply it."
 
 _ready = False
@@ -341,6 +341,11 @@ def migrate(conn):
           created_at DATETIME NOT NULL,
           INDEX push_devices_user (user_id),
           CONSTRAINT fk_push_devices FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS dashboard_layouts (
+          user_id {user} PRIMARY KEY,
+          cells JSON NOT NULL,
+          CONSTRAINT fk_dashboard_layouts FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
         )""",
         """CREATE TABLE IF NOT EXISTS push_keys (
           id TINYINT PRIMARY KEY,

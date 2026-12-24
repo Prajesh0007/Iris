@@ -1,14 +1,15 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, BookmarkPlus, Check, CheckSquare, CircleDot, Code2, Copy, Eye, Library, PenLine, Plus, Sheet, TextCursorInput, Trash2, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BookmarkPlus, Check, CheckSquare, CircleDot, Code2, Copy, Eye, Library, PenLine, Plus, Send, Sheet, TextCursorInput, Trash2, TriangleAlert, WandSparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, useData } from "./api";
+import { api, useData, because } from "./api";
 import { CodeEditor, Workbench } from "./Code";
 import { useFeatures } from "./features";
 import { BankPicker, GuideEditor, Importer } from "./QuestionTools";
 import type { GuidePart } from "./QuestionTools";
 import { languages, useLanguages, useRunner } from "./run";
 import type { CodeTest, Language } from "./run";
+import { PaperView, letter } from "./PaperView";
 import { Section, Switch } from "./ui";
 
 export function Audience({ value = "" }: { value?: string }) {
@@ -121,7 +122,7 @@ function CodeQuestion({ q, patch }: { q: DraftQuestion; patch: (changes: Partial
         tests.push({ ...test, output: result.output });
       }
       patch({ tests });
-    } catch (problem) { fail(problem.message); } finally { wait(false); }
+    } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
   return (
     <>
@@ -169,8 +170,10 @@ function Choices({ q, patch }: { q: DraftQuestion; patch: (changes: Partial<Draf
   return (
     <div className="stack">
       <small>{single ? "Select one correct option." : "Select at least two correct options."}</small>
+      <div className="tiles">
       {q.options.map((value, n) => (
-        <div className="option" key={n}>
+        <div className={"option tile-option" + (q.selected.includes(n) ? " is-right" : "")} key={n}>
+          <b className="letter" aria-hidden="true">{letter(n)}</b>
           <input
             type={single ? "radio" : "checkbox"} name={"correct" + q.id} aria-label={"Correct option " + (n + 1)} checked={q.selected.includes(n)}
             onChange={(e) => patch({ selected: single ? [n] : e.target.checked ? [...q.selected, n] : q.selected.filter((k) => k !== n) })}
@@ -188,14 +191,52 @@ function Choices({ q, patch }: { q: DraftQuestion; patch: (changes: Partial<Draf
           ><Trash2 aria-hidden="true" /></button>
         </div>
       ))}
+      </div>
       <div><button type="button" disabled={q.options.length >= 6} onClick={() => patch({ options: [...q.options, ""] })}><Plus aria-hidden="true" />Add option</button></div>
     </div>
   );
 }
 
+const levels = { foundation: "Foundation", intermediate: "Intermediate", advanced: "Advanced" } as const;
+/** A rough guide to how long a question takes, in minutes. */
+const pace = (q: DraftQuestion) => (q.type === "coding" ? 10 : q.type === "written" ? Math.max(3, q.points * 1.5) : q.type === "multiple" ? 1.5 : 1);
+
+/** The paper at a glance, and the mistakes that are easy to miss in a long one. */
+function PaperSummary({ questions, minutes, practice }: { questions: DraftQuestion[]; minutes: number; practice: boolean }) {
+  const points = questions.reduce((sum, q) => sum + q.points, 0), work = Math.round(questions.reduce((sum, q) => sum + pace(q), 0));
+  const unready = questions.filter(missing).length;
+  const texts = questions.map((q) => q.questionText.trim().toLowerCase()).filter(Boolean), repeated = texts.length - new Set(texts).size;
+  const same = questions.filter((q) => { const options = q.options.map((option) => option.trim()).filter(Boolean); return ["mcq", "multiple"].includes(q.type) && new Set(options).size < options.length; }).length;
+  const single = questions.filter((q) => q.type === "mcq" && q.selected.length), always = single.length >= 4 && single.every((q) => q.selected[0] === single[0].selected[0]);
+  const heavy = questions.length > 2 ? questions.findIndex((q) => q.points * 2 > points) : -1;
+  const checks: [boolean, string, string][] = [
+    [!unready, "Every question is complete", unready === 1 ? "1 question still needs something" : unready + " questions still need something"],
+    [!repeated, "No question is repeated", repeated === 1 ? "1 question appears twice" : repeated + " questions are repeated"],
+    [!same, "All options are different", same === 1 ? "1 question has two equal options" : same + " questions have equal options"],
+    [!always, "Right answers are spread out", always ? `Every right answer is ${letter(single[0].selected[0])}` : ""],
+    [heavy < 0, "Marks are balanced", `Question ${heavy + 1} is worth more than half the marks`],
+    ...(practice ? [] : [[work <= minutes, `About ${work} minutes of work`, `About ${work} minutes of work, but only ${minutes} allowed`] as [boolean, string, string]]),
+  ];
+  return (
+    <aside className="paper-summary" aria-label="Paper summary">
+      <section className="so-far">
+        <h2>Paper so far</h2>
+        <dl><div><dd>{questions.length}</dd><dt>{questions.length === 1 ? "question" : "questions"}</dt></div><div><dd>{points}</dd><dt>points</dt></div><div><dd>{practice ? "∞" : minutes}</dd><dt>{practice ? "no limit" : "minutes"}</dt></div></dl>
+        <div className="mix" aria-hidden="true">{Object.keys(levels).map((level) => { const count = questions.filter((q) => q.difficulty === level).length; return count > 0 && <i key={level} className={"level-" + level} style={{ flexGrow: count }} />; })}</div>
+        <ul>{Object.entries(levels).map(([level, name]) => <li key={level}><i className={"level-" + level} aria-hidden="true" />{name}<b>{questions.filter((q) => q.difficulty === level).length}</b></li>)}</ul>
+      </section>
+      <section className="panel stack quality">
+        <h2>Quality check</h2>
+        <ul>{checks.map(([fine, good, bad]) => <li key={good} className={fine ? "fine" : "look"}>{fine ? <Check aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}<span>{fine ? good : bad}</span></li>)}</ul>
+        <small>These are suggestions. Only incomplete questions stop you from publishing.</small>
+      </section>
+    </aside>
+  );
+}
+
 export function Composer({ kind, close, id, initial, first }: {
   kind: string;
-  close: () => void;
+  close: (saved?: { id: string; title: string; draft: boolean }) => void;
   id?: string;
   initial?: any;
   first?: QuestionKind;
@@ -214,6 +255,15 @@ export function Composer({ kind, close, id, initial, first }: {
   const [tool, openTool] = useState<"bank" | "import">();
   const [kept, setKept] = useState<Record<number, string>>({});
   const form = useRef<HTMLFormElement>(null);
+  const [minutes, setMinutes] = useState<number>(initial?.durationMinutes ?? 30);
+  const [detailed, setDetailed] = useState(Boolean(initial));
+  const [looking, look] = useState(false);
+  /** The steps along the top follow the fields as they are filled in. */
+  function follow() {
+    const f = new FormData(form.current!);
+    setMinutes(Number(f.get("duration")) || 0);
+    setDetailed(["title", "subject", "classId"].every((name) => String(f.get(name) ?? "").trim()));
+  }
   // A new paper starts with one empty question, which the first added questions replace.
   const standing = questions.length === 1 && !questions[0].questionText.trim() ? [] : questions;
   const room = 50 - standing.length;
@@ -242,7 +292,7 @@ export function Composer({ kind, close, id, initial, first }: {
     const gap = missing(q), subject = String(new FormData(form.current!).get("subject") ?? "").trim();
     if (gap) return say(`Add ${gap} first.`);
     if (!subject) return say(`Fill in the ${exam ? "subject" : "target role"} under Details first.`);
-    try { await api("question-bank", { subject, questions: [storable(q)] }); say("Saved to your bank."); } catch (problem) { say(problem.message); }
+    try { await api("question-bank", { subject, questions: [storable(q)] }); say("Saved to your bank."); } catch (problem) { say(because(problem)); }
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -255,8 +305,9 @@ export function Composer({ kind, close, id, initial, first }: {
       return;
     }
     wait(true); fail("");
+    const draft = submitter?.value === "draft";
     try {
-      await api(id ? "exams/" + id : "exams", {
+      const saved = await api<{ id: string }>(id ? "exams/" + id : "exams", {
         title: f.get("title"),
         kind,
         subject: f.get("subject"),
@@ -264,7 +315,7 @@ export function Composer({ kind, close, id, initial, first }: {
         durationMinutes: Number(f.get("duration")),
         startTime: instant(f.get("start")),
         classId: f.get("classId") === "all" ? null : f.get("classId"),
-        publicationState: submitter?.value === "draft" ? "draft" : "published",
+        publicationState: draft ? "draft" : "published",
         passPercent: Number(f.get("pass")),
         shuffleQuestions: f.has("shuffle"),
         closesAt: instant(f.get("closes")),
@@ -274,15 +325,35 @@ export function Composer({ kind, close, id, initial, first }: {
         accessCode: removeCode || practice ? "" : String(f.get("code") || "").trim() || null,
         questions: questions.map(storable),
       }, id ? "PUT" : "POST");
-      close();
-    } catch (problem) { fail(problem.message); } finally { wait(false); }
+      close({ id: saved.id, title: String(f.get("title")), draft });
+    } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
-  return (
-    <form className="composer exam-composer" ref={form} onSubmit={save}>
+  const ready = questions.filter((q) => !missing(q)).length;
+  const steps: [string, string, string, boolean][] = [
+    ["part-details", "Details", detailed ? "Filled in" : "Title and audience", detailed],
+    ["part-time", "Time and marks", practice ? "No time limit" : minutes + " minutes", minutes > 0],
+    ...(upgraded ? [["part-rules", "Conditions", practice ? "Practice test" : "Optional", true] as [string, string, string, boolean]] : []),
+    ["question-" + questions[0].id, "Questions", `${ready} of ${questions.length} ready`, ready === questions.length],
+  ];
+  const now = steps.findIndex(([, , , done]) => !done);
+  const field = (name: string) => String(new FormData(form.current!).get(name) ?? "");
+  // The form stays on the page, only hidden, so nothing typed is lost while looking at the paper.
+  return (<>
+    {looking && <PaperView leave="Back to editing" back={() => look(false)} paper={{ title: field("title"), subject: field("subject"), description: field("description"), durationMinutes: minutes, practice, shuffleQuestions: new FormData(form.current!).has("shuffle"), questions: questions.map((q) => ({ ...storable(q), id: String(q.id) })) }} />}
+    <form className="composer exam-composer" ref={form} onSubmit={save} onInput={follow} hidden={looking}>
       <div className="row composer-head">
         <button type="button" onClick={() => { if (confirm("Discard unsaved changes?")) close(); }}><ArrowLeft aria-hidden="true" />Cancel</button>
         <h2>{id ? "Edit" : "New"} {kind}</h2>
+        <button type="button" className="look" onClick={() => look(true)}><Eye aria-hidden="true" />View as a student</button>
       </div>
+      <ol className="steps" aria-label="Progress">
+        {steps.map(([target, name, about, done], n) => (
+          <li key={name} className={done ? "done" : n === now ? "here" : ""}>
+            <button type="button" onClick={() => jump(target)}><i aria-hidden="true">{done ? <Check /> : n + 1}</i><span><strong>{name}</strong><small>{about}</small></span></button>
+          </li>
+        ))}
+        <li className={now < 0 ? "here" : ""}><span className="step"><i aria-hidden="true"><Send /></i><span><strong>Publish</strong><small>{now < 0 ? "Ready when you are" : "After the steps before it"}</small></span></span></li>
+      </ol>
       <nav className="outline" aria-label={"Parts of this " + kind}>
         <button type="button" onClick={() => jump("part-details")}>Details</button>
         <button type="button" onClick={() => jump("part-time")}>Time and marks</button>
@@ -328,7 +399,12 @@ export function Composer({ kind, close, id, initial, first }: {
         {questions.map((q, i) => (
           <section className="panel stack author-question" key={q.id} id={"question-" + q.id}>
             <div className="row">
-              <h2>Question {i + 1}</h2>
+              <div className="question-tags">
+                <h2>Question {i + 1}</h2>
+                <span className={"pill level-pill level-" + q.difficulty}>{levels[q.difficulty as keyof typeof levels]}</span>
+                {q.category && <span className="pill">{q.category}</span>}
+                {!missing(q) && <span className="pill good"><Check size={14} aria-hidden="true" />Ready</span>}
+              </div>
               <div className="editor-tools">
                 <button type="button" className="icon-button" aria-label="Duplicate question" title="Duplicate" disabled={questions.length >= 50} onClick={() => add(q, i)}><Copy aria-hidden="true" /></button>
                 <button type="button" className="icon-button" aria-label="Move question up" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp aria-hidden="true" /></button>
@@ -386,6 +462,7 @@ export function Composer({ kind, close, id, initial, first }: {
           <button type="submit" disabled={busy} value="published" className="primary">Publish {kind}</button>
         </div>
       </div>
+      <PaperSummary questions={questions} minutes={minutes} practice={practice} />
     </form>
-  );
+  </>);
 }

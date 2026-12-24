@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, Download, Layers, NotebookPen, Pin, Plus, RotateCcw, Search, Shuffle, Trash2 } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, useData, when, because } from "./api";
 import TiltedCard from "./vendor/react-bits/TiltedCard";
 import { Chips, Empty, Loading, Modal, Stat, Switch, Tilt } from "./ui";
 
@@ -33,7 +33,7 @@ function Editor({ note, subjects, close, saved }: { note?: Note; subjects: strin
       }, note ? "PUT" : "POST");
       saved();
     } catch (problem) {
-      fail(problem.message); wait(false);
+      fail(because(problem)); wait(false);
     }
   }
   return (
@@ -164,7 +164,7 @@ export default function Notebook() {
                 <button aria-label={"Open " + note.title} onClick={() => edit(note)}>Open</button>
                 <button className="icon-button" aria-label={"Delete " + note.title} onClick={async () => {
                   if (!confirm("Delete this note? This can’t be undone.")) return;
-                  try { fail(""); await api("notebook/" + note.id, {}, "DELETE"); reload(); } catch (problem) { fail(problem.message); }
+                  try { fail(""); await api("notebook/" + note.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
                 }}><Trash2 aria-hidden="true" /></button>
               </div>
             </Tilt>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, useData, when } from "./api";
+import { api, useData, when, because } from "./api";
 import { CodeEditor } from "./Code";
 import { Avatar } from "./photos";
 import { Loading, Modal } from "./ui";
@@ -30,7 +30,7 @@ export function Allowances({ id, classes, people, changed }: { id: string; class
         try {
           await api("exams/" + id + "/allowances", { email, extraMinutes: Number(f.get("extra")), openUntil: until ? new Date(until).toISOString() : null, retake: finished });
           say("Saved. The student has been told."); choose(""); reload(); changed();
-        } catch (problem) { fail(problem.message); } finally { wait(false); }
+        } catch (problem) { fail(because(problem)); } finally { wait(false); }
       }}>
         {(error || groups.error) && <div role="alert">{error || groups.error}</div>}
         <label>Student<select required value={email} onChange={(e) => { choose(e.target.value); say(""); fail(""); }}><option value="">Choose a student</option>{[...students].sort(([, a], [, b]) => (a.name ?? a.email).localeCompare(b.name ?? b.email)).map(([key, s]) => <option key={key} value={key}>{s.name} ({s.email})</option>)}</select></label>

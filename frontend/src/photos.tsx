@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Camera, Trash2 } from "lucide-react";
-import { api, useData } from "./api";
+import { api, useData, because } from "./api";
 import { useFeatures } from "./features";
 
 type Photos = { photos: Record<string, string>; reload: () => void };
@@ -56,7 +56,7 @@ export function PhotoField({ email, name }: { email: string; name: string }) {
   const has = Boolean(photos[email.toLowerCase()]);
   async function change(task: () => Promise<unknown>) {
     wait(true); fail("");
-    try { await task(); reload(); } catch (problem) { fail(problem.message); } finally { wait(false); }
+    try { await task(); reload(); } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
   if (!ready) return null;
   return (

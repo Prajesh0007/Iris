@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, Download, GraduationCap, Printer, SlidersHorizontal } from "lucide-react";
-import { api, download, useData } from "./api";
+import { api, download, useData, because } from "./api";
 import { Avatar } from "./photos";
 import { Chips, Empty, Loading, Modal, Stat, Switch } from "./ui";
 
@@ -30,7 +30,7 @@ function WeightForm({ id, weights, close, saved }: { id: string; weights: Weight
     event.preventDefault();
     const missingZero = new FormData(event.currentTarget).has("missing");
     wait(true); fail("");
-    try { await api(`classes/${id}/weights`, { ...parts, missingZero }, "PUT"); saved(); } catch (problem) { fail(problem.message); wait(false); }
+    try { await api(`classes/${id}/weights`, { ...parts, missingZero }, "PUT"); saved(); } catch (problem) { fail(because(problem)); wait(false); }
   }
   return (
     <Modal title="Final grade" busy={busy} close={close}>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, ClipboardList, Download, FileText, Plus, Trash2, Video } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, useData, when, because } from "./api";
 import { useFeatures } from "./features";
 import { Chips, Empty, Loading, until, useNow } from "./ui";
 
@@ -64,7 +64,7 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
             await api("academic-events", { title: data.get("title"), description: data.get("description"), date: date.toISOString() });
             add(false); events.reload(); select(undefined);
             setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
-          } catch (problem) { fail(problem.message); } finally { wait(false); }
+          } catch (problem) { fail(because(problem)); } finally { wait(false); }
         }}>
           <h2>New event</h2>
           <div className="split">
@@ -122,7 +122,7 @@ export default function Calendar({ teacher }: { teacher: boolean }) {
                     </span>
                     {teacher && item.kind === "event" && !item.locked && <button className="icon-button" aria-label={"Delete " + item.title} onClick={async () => {
                       if (!confirm("Delete this event for everyone?")) return;
-                      try { fail(""); await api("academic-events/" + item.id, {}, "DELETE"); events.reload(); } catch (problem) { fail(problem.message); }
+                      try { fail(""); await api("academic-events/" + item.id, {}, "DELETE"); events.reload(); } catch (problem) { fail(because(problem)); }
                     }}><Trash2 aria-hidden="true" /></button>}
                   </li>
                 );

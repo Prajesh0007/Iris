@@ -364,9 +364,9 @@ def exam_scope(db, user):
     )
 
 
-def owned_exam(db, key, user, lock=False):
+def owned_exam(db, key, user, lock=False, archived=False):
     scope, params = exam_scope(db, user)
-    query = f"SELECT e.* FROM exams e WHERE e.id=%s AND {scope} AND e.archived=0"
+    query = f"SELECT e.* FROM exams e WHERE e.id=%s AND {scope}" + ("" if archived else " AND e.archived=0")
     row = db.one(query + (" FOR UPDATE" if lock else ""), key, *params)
     check(row, 404)
     return row
@@ -462,6 +462,10 @@ def catalog(user: User, db: DB):
         join = """LEFT JOIN exam_policies p ON p.exam_id=e.id LEFT JOIN practice_papers x ON x.exam_id=e.id
         LEFT JOIN exam_allowances w ON w.exam_id=e.id AND w.user_id=%s"""
         before = (user["id"],) * 2
+    if teacher:
+        # Who is writing now and who has finished, for the teacher's overview.
+        extra += """,(SELECT COUNT(*) FROM attempts n WHERE n.exam_id=e.id AND n.finished=0) writing,
+        (SELECT COUNT(*) FROM attempts n WHERE n.exam_id=e.id AND n.finished=1 AND n.user_id IS NOT NULL) handedIn"""
     teaching, params = exam_scope(db, user) if teacher else ("", (user["email"],))
     scope = (
         teaching
@@ -486,7 +490,8 @@ def catalog(user: User, db: DB):
 
 @router.get("/exams/{key}")
 def preview(key: str, user: Teacher, db: DB):
-    return exam_detail(db, owned_exam(db, key, user))
+    # An archived paper can still be read, but not changed.
+    return exam_detail(db, owned_exam(db, key, user, archived=True))
 
 
 @router.delete("/exams/{key}", status_code=204)

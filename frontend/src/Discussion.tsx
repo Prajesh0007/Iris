@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { MessageCircle, Trash2 } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, useData, when, because } from "./api";
 import { useFeatures } from "./features";
 import { Avatar } from "./photos";
 import { Loading } from "./ui";
@@ -26,7 +26,7 @@ function Thread({ path }: { path: string }) {
             </div>
             {post.removable && <button type="button" className="icon-button" aria-label={"Remove message from " + (post.mine ? "you" : post.name)} onClick={async () => {
               if (!confirm("Remove this message for everyone?")) return;
-              try { fail(""); await api("discussion/" + post.id, {}, "DELETE"); reload(); } catch (problem) { fail(problem.message); }
+              try { fail(""); await api("discussion/" + post.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
             }}><Trash2 aria-hidden="true" /></button>}
           </li>
         ))}</ul>
@@ -35,7 +35,7 @@ function Thread({ path }: { path: string }) {
         event.preventDefault();
         const form = event.currentTarget;
         wait(true); fail("");
-        try { await api(path, { body: new FormData(form).get("body") }); form.reset(); reload(); } catch (problem) { fail(problem.message); } finally { wait(false); }
+        try { await api(path, { body: new FormData(form).get("body") }); form.reset(); reload(); } catch (problem) { fail(because(problem)); } finally { wait(false); }
       }}>
         <label>Your question or answer<textarea name="body" required maxLength={2000} rows={2} /></label>
         <button disabled={busy}>Send</button>

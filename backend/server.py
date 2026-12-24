@@ -17,6 +17,7 @@ import bank
 import campus
 import classroom
 import compiler
+import dashboard
 import features
 import google_login
 import gradebook
@@ -111,6 +112,7 @@ for routes in (
     interviews.router,
     photos.router,
     push.router,
+    dashboard.router,
     classroom.router,
     gradebook.router,
     campus.router,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type User } from "./api";
+import { api, type User, because } from "./api";
 
 type GoogleIdentity = {
   initialize(settings: {
@@ -100,7 +100,7 @@ export default function GoogleLogin({
               if (link) setLinked(true);
               else complete(result);
             } catch (error) {
-              if (active) setError(error.message);
+              if (active) setError(because(error));
             } finally {
               if (active) setBusy(false);
             }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, Plus, Search, Trash2 } from "lucide-react";
-import { api, useData } from "./api";
+import { api, useData, because } from "./api";
 import { readQuestions, template } from "./importQuestions";
 import type { Imported } from "./importQuestions";
 import { Empty, Loading, Modal } from "./ui";
@@ -64,7 +64,7 @@ export function BankPicker({ room, add, close }: { room: number; add: (questions
             </label>
             <button type="button" className="icon-button" aria-label={"Delete from bank: " + q.questionText.slice(0, 60)} onClick={async () => {
               if (!confirm("Delete this question from your bank? Papers that already use it don’t change.")) return;
-              try { fail(""); await api("question-bank/" + q.id, {}, "DELETE"); choose(chosen.filter((id) => id !== q.id)); reload(); } catch (problem) { fail(problem.message); }
+              try { fail(""); await api("question-bank/" + q.id, {}, "DELETE"); choose(chosen.filter((id) => id !== q.id)); reload(); } catch (problem) { fail(because(problem)); }
             }}><Trash2 aria-hidden="true" /></button>
           </li>
         ))}</ul>

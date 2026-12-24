@@ -1,3 +1,4 @@
+import { because } from "./api";
 import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Check, CircleDashed, ListChecks, Play, RotateCcw, X } from "lucide-react";
@@ -95,7 +96,7 @@ export function useTests(language: Language, owner?: string) {
       }
       set({ busy: false, list });
       return list;
-    } catch (problem) { set({ busy: false, error: problem.message }); }
+    } catch (problem) { set({ busy: false, error: because(problem) }); }
   }
   return { ...state, check, run, clear: () => set({ busy: false }) };
 }
@@ -126,7 +127,7 @@ export function Workbench({ language, code, change, label = "Your code", tests =
     checks.clear(); setResult(undefined); fail("");
     setRunning(language === "python" ? "Loading Python…" : language === "javascript" ? "Running…" : language === "java" ? "Compiling…" : "Getting the compiler…");
     try { setResult(await checks.run(code, input, () => setRunning("Running…"))); }
-    catch (problem) { fail(problem.message); }
+    catch (problem) { fail(because(problem)); }
     finally { setRunning(""); }
   }
   return (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bell, BellOff, Smartphone } from "lucide-react";
-import { api } from "./api";
+import { api, because } from "./api";
 import { useFeatures } from "./features";
 
 const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -58,7 +58,7 @@ export function PhoneAlerts() {
         <p>{on ? "Alerts are on. This device tells you about new exams, deadlines, grades and answers, even when Iris is closed." : "Get an alert here when something new happens, even when Iris is closed."}</p>
         <div><button className={on ? "" : "primary"} disabled={busy || on === undefined} onClick={async () => {
           wait(true); fail("");
-          try { await (on ? turnOffAlerts() : turnOn()); set(!on); } catch (problem) { fail(problem.message); } finally { wait(false); }
+          try { await (on ? turnOffAlerts() : turnOn()); set(!on); } catch (problem) { fail(because(problem)); } finally { wait(false); }
         }}>{on ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}{on ? "Turn off alerts" : "Turn on alerts"}</button></div>
         <small>Alerts stop when you sign out on this device.</small>
       </>}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Eye, ImagePlus, PanelTop, Pencil, Pin, Trash2 } from "lucide-react";
-import { api, when } from "./api";
+import { api, when, because } from "./api";
 import { Audience } from "./Composer";
 import { useFeatures } from "./features";
 import { shrink } from "./photos";
@@ -8,7 +8,7 @@ import { audience, Records, sharedWith } from "./records";
 import type { Row } from "./records";
 import { Chips, Section, Switch } from "./ui";
 
-function NoticeForm({ row, picture, setPicture }: { row?: Row; picture?: string | null; setPicture: (value: string | null) => void }) {
+function NoticeForm({ row, picture, setPicture }: { row?: Row; picture?: string | null; setPicture: (value?: string | null) => void }) {
   const upgraded = useFeatures();
   const [error, fail] = useState("");
   useEffect(() => setPicture(undefined), []);
@@ -33,7 +33,7 @@ function NoticeForm({ row, picture, setPicture }: { row?: Row; picture?: string 
               const file = event.target.files?.[0];
               event.target.value = "";
               if (!file) return;
-              try { fail(""); setPicture(await shrink(file, 1600, 650_000)); } catch (problem) { fail(problem.message); }
+              try { fail(""); setPicture(await shrink(file, 1600, 650_000)); } catch (problem) { fail(because(problem)); }
             }} /></label>
             {shown && <button type="button" onClick={() => setPicture("")}><Trash2 aria-hidden="true" />Remove picture</button>}
           </div>

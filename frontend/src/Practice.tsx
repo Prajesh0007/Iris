@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, RotateCcw, X } from "lucide-react";
 import type { Answer } from "./attemptDraft";
-import { api, percent } from "./api";
+import { api, percent, because } from "./api";
 import { Workbench } from "./Code";
 import type { GuidePart } from "./QuestionTools";
 import type { CodeTest, Language } from "./run";
@@ -20,7 +20,7 @@ export function Practice({ id, back }: { id: string; back: () => void }) {
   const [busy, wait] = useState(false);
   async function begin() {
     fail("");
-    try { set(await api("exams/" + id + "/practice")); show(undefined); setAnswers({}); window.scrollTo({ top: 0 }); } catch (problem) { fail(problem.message); }
+    try { set(await api("exams/" + id + "/practice")); show(undefined); setAnswers({}); window.scrollTo({ top: 0 }); } catch (problem) { fail(because(problem)); }
   }
   useEffect(() => { void begin(); }, [id]);
   const leave = <button type="button" onClick={back}><ArrowLeft aria-hidden="true" />Exams</button>;
@@ -32,7 +32,7 @@ export function Practice({ id, back }: { id: string; back: () => void }) {
       event.preventDefault();
       if (count < paper.questions.length && !confirm(`You’ve answered ${count} of ${paper.questions.length}. Check them now?`)) return;
       wait(true); fail("");
-      try { show(await api("exams/" + id + "/practice", { answers })); window.scrollTo({ top: 0 }); } catch (problem) { fail(problem.message); } finally { wait(false); }
+      try { show(await api("exams/" + id + "/practice", { answers })); window.scrollTo({ top: 0 }); } catch (problem) { fail(because(problem)); } finally { wait(false); }
     }}>
       <div className="row">{leave}{!outcome && <small>{count} of {paper.questions.length} answered</small>}</div>
       <h2>{paper.title}</h2>

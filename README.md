@@ -55,6 +55,8 @@ Teachers can also set exam conditions. All of them are optional.
 | Hide scores | Students see "Awaiting release" until the teacher releases the results. |
 | Record leaving the page | Iris counts how often the exam page is hidden and for how long. Students are told before they start. It cannot see what was opened instead, so treat it as a prompt for a conversation and not as proof. |
 
+**View test** shows any paper as students see it, whether it is a draft, open, closed or archived. Everything can be tried and nothing is saved. The builder has the same view for a paper that is still being written.
+
 A **practice test** has no timer and no limit on tries. Students see the right answers at once, and nothing counts towards a grade. Written and code answers are left for the student to check.
 
 **Extra time and second attempts** under Manage changes one paper for one student: more minutes, also while they are working, a later time to start, or another attempt. The first result stays readable, but only the new one counts.
@@ -65,6 +67,7 @@ Questions can be saved to a private **question bank**, copied from a spreadsheet
 
 ## Classroom tools
 
+- **Overview** is a board each person arranges: drag, resize, add and remove cards, then save. Every move also has a button. The layout is kept with the account.
 - **Attendance** records Present, Late, Absent or Excused for each student and period. Opening a saved period loads its roll for correction. The attendance rate counts late as attended and leaves out excused sessions. Rates below 75% are marked.
 - **Assignments** can be graded with a score and feedback. An assignment can be deleted until someone hands in work.
 - **Library** resources can be grouped by topic. **Notices** can be normal, important or urgent.

@@ -98,7 +98,7 @@ aside nav .nav-more { display: none; }
       );
     }
     /* Lists and panels tip up from the lower edge, like pages lifted off a desk. */
-    :is(.view-surface, .dash-columns, .stack, .cards) > :is(.panel, .record, article), .records > *, .cards > * {
+    :is(.view-surface, .stack, .cards) > :is(.panel, .record, article), .records > *, .cards > * {
       animation: tip-up linear both; animation-timeline: view(); animation-range: entry 0px entry 180px; transform-origin: 50% 0;
     }
   }
@@ -129,17 +129,7 @@ aside nav .nav-more { display: none; }
 .quick-find .plain-list > li { padding: 0; border: 0; }
 
 /* Overview */
-.dashboard { display: grid; gap: 20px; }
-.welcome { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 370px); align-items: center; border-radius: 28px; background: linear-gradient(100deg, var(--surface) 40%, var(--hero)); box-shadow: var(--lift); overflow: hidden; }
-.welcome > div { display: grid; justify-items: start; gap: 12px; padding: clamp(24px, 3.6vw, 46px); }
-.welcome p { font-size: 16px; }
-.welcome h2 { font-size: clamp(28px, 3.4vw, 44px); font-weight: 500; letter-spacing: -0.035em; }
-.welcome button.primary { margin-top: 8px; }
-.welcome-object { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 290px; }
-.welcome figcaption { padding: 0 18px 16px 0; font-size: 14px; color: var(--muted); text-align: center; }
-.dashboard .stats { margin: 0; }
-.dash-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.dash-columns .wide { grid-column: 1 / -1; }
+.dashboard { display: grid; gap: 16px; }
 
 /* Assessment */
 .subject { color: var(--muted); font-weight: 640; font-size: 14px; }
@@ -268,10 +258,6 @@ progress::-moz-progress-bar { background: var(--accent); }
   /* Half a screen each, so every chapter arrives as the shutter opens on it. */
   .story-chapter { min-height: 50dvh; align-content: start; gap: 12px; padding-top: 20px; }
   .story-chapter > * { animation-name: focus-pull-low; }
-  .welcome { grid-template-columns: minmax(0, 1fr); }
-  .welcome-object { height: 230px; }
-  .welcome figcaption { padding-inline: 18px; }
-  .dash-columns { grid-template-columns: minmax(0, 1fr); }
   .month button { min-height: 46px; }
   .composer-footer { position: static; }
   .roll .segmented { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }

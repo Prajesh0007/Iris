@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Camera, ClipboardList, Download, Pencil, Trash2 } from "lucide-react";
-import { api, useData, when } from "./api";
+import { api, useData, when, because } from "./api";
 import { Audience, localDate } from "./Composer";
 import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
@@ -49,7 +49,7 @@ function Grade({ work, maximum, saved }: { work: Row; maximum: number; saved: ()
       try {
         await api("task-submissions/" + work.id + "/review", { score: Number(f.get("score")), maximum: Number(f.get("maximum")), feedback: f.get("feedback") });
         saved();
-      } catch (problem) { fail(problem.message); } finally { wait(false); }
+      } catch (problem) { fail(because(problem)); } finally { wait(false); }
     }}>
       <label>Score<input name="score" type="number" min="0" max="1000" required defaultValue={work.score ?? ""} /></label>
       <label>Out of<input name="maximum" type="number" min="1" max="1000" required defaultValue={work.maximum ?? maximum} /></label>
@@ -72,7 +72,7 @@ function HandIn({ task, limit, saved, again }: { task: Row; limit: number; saved
       try {
         await api("task-submissions", { taskId: task.id, file: await fileOrPhoto(new FormData(form), limit) });
         form.reset(); show(""); saved();
-      } catch (problem) { fail(problem.message); } finally { wait(false); }
+      } catch (problem) { fail(because(problem)); } finally { wait(false); }
     }}>
       <label className="grow">{again ? "Hand in another file" : "Your work"}, up to {limit / 1_000_000} MB<input type="file" name="file" required onChange={(event) => show(event.target.files?.[0]?.type.startsWith("image/") ? event.target.files[0].name : "")} /><small className="timing"><Camera aria-hidden="true" />{preview ? "Your photo will be made smaller before it’s sent." : "On a phone, you can take a photo of handwritten work."}</small></label>
       <button className={again ? "" : "primary"} disabled={busy}>{busy ? "Sending…" : "Submit work"}</button>

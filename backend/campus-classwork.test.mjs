@@ -301,6 +301,31 @@ test("Practice, retakes, question bank, shared classes, leave, grades and remind
     assert.equal((await reminded(ana)).length, 2, "never twice");
   });
 
+  await t.test("each person keeps their own overview, and a bad layout is refused", async () => {
+    assert.equal((await ana("dashboard")).cells, null);
+    const cells = [{ id: "now", x: 0, y: 0, w: 8, h: 3 }, { id: "agenda", x: 8, y: 0, w: 4, h: 3 }];
+    for (const wrong of [[{ ...cells[0], x: 6 }], [cells[0], cells[0]], [{ ...cells[0], id: "<b>" }], [{ ...cells[0], h: 9 }]]) await ana("dashboard", { cells: wrong }, 400, "PUT");
+    await ana("dashboard", { cells }, 204, "PUT");
+    await ana("dashboard", { cells: cells.slice(1) }, 204, "PUT");
+    assert.deepEqual((await ana("dashboard")).cells, cells.slice(1));
+    assert.equal((await ben("dashboard")).cells, null);
+    await admin("dashboard", undefined, 403);
+  });
+
+  await t.test("a teacher can read a test in any state, archived ones included", async () => {
+    const { id } = await teacher("exams", { ...paper, title: "Old paper" }, 201);
+    const attempt = await ana(`exams/${id}/start`, {});
+    assert.deepEqual((({ writing, handedIn }) => [writing, handedIn])((await teacher("exams")).find((e) => e.id === id)), [1, 0]);
+    assert.equal((await ana("exams")).find((e) => e.id === id).writing, undefined, "students are not told");
+    await ana(`attempts/${attempt.id}/submit`, { answers: {} });
+    assert.deepEqual((({ writing, handedIn }) => [writing, handedIn])((await teacher("exams")).find((e) => e.id === id)), [0, 1]);
+    await teacher("exams/" + id, {}, 204, "DELETE");
+    assert.equal((await teacher("exams/" + id)).questions.length, 1);
+    await teacher("exams/" + id, paper, 404, "PUT");
+    await rival("exams/" + id, undefined, 404);
+    await ana("exams/" + id, undefined, 403);
+  });
+
   await t.test("phone alerts only ever go to a browser's own service", async () => {
     assert.equal(Buffer.from((await ana("push")).key, "base64url").length, 65);
     for (const endpoint of ["http://fcm.googleapis.com/send/abc", "https://169.254.169.254/latest/meta", "https://evil.example/fcm.googleapis.com", "https://fcm.googleapis.com:8080/send/x", "https://a@fcm.googleapis.com/send/x"])

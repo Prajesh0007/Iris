@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { Download, Flame, GraduationCap, Plus } from "lucide-react";
-import { api, download, useData } from "./api";
+import { api, download, useData, because } from "./api";
 import { StatusBar } from "./charts";
 import { useFeatures } from "./features";
 import { LeaveRequests, MyLeave } from "./Leave";
@@ -265,7 +265,7 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
     try {
       await api("attendance", { classId, date, period: slot, present: having("Present"), late: having("Late"), excused: having("Excused"), topic });
       saved(classId, date);
-    } catch (problem) { fail(problem.message); wait(false); }
+    } catch (problem) { fail(because(problem)); wait(false); }
   }
   return (
     <form className="stack record-form" onSubmit={save}>

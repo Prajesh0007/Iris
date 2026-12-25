@@ -12,6 +12,8 @@ export class ApiError extends Error {
 }
 /** What to tell the person. Anything can be thrown, not only an Error. */
 export const because = (problem: unknown) => (problem instanceof Error ? problem.message : "Something went wrong. Try again.");
+/** Set by the administrator's screen. Asks for the password again, and fails when the person cancels. */
+export const identity: { confirm?: () => Promise<void> } = {};
 const tooSlow = "The server took too long to respond. Try again.";
 export async function api<T = any>(
   path: string,
@@ -48,6 +50,10 @@ export async function api<T = any>(
     );
   });
   if (!response.ok) {
+    if (response.status === 428 && identity.confirm) {
+      await identity.confirm();
+      return api(path, data, method, signal);
+    }
     if (response.status === 401 && !path.startsWith("auth/"))
       window.dispatchEvent(new Event("signed-out"));
     throw new ApiError(response.status, result?.error || "Request failed");

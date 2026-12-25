@@ -381,3 +381,40 @@ test("Exam corrections, privacy, families and classroom activities", async (t) =
     await visitor("internal/maintenance", undefined, 429);
   });
 });
+
+test("The administrator's area has several locks", async (t) => {
+  const { db } = await startTestServer(t, 3176, "test", { prepare: (_, env) => { env.REQUIRE_ADMIN_TWO_STEP = "true"; } });
+  const password = randomUUID(), email = "admin@example.org", admin = apiClient(3176), stolen = apiClient(3176);
+  const sleepy = () => db.execute("UPDATE session_details SET created_at=DATE_SUB(created_at,INTERVAL 16 MINUTE)");
+  await admin("auth/register", { name: "Admin", email, password, role: "student" }, 201);
+  await admin("admin/overview", undefined, 403);
+  await db.execute("UPDATE users SET role='admin',approved=1 WHERE email=?", [email]);
+  await db.execute("DELETE FROM sessions");
+  await admin("auth/login", { email, password: "not the password", role: "admin" }, 401);
+  await admin("auth/login", { email, password, role: "admin" });
+  const [[{ minutes }]] = await db.query("SELECT TIMESTAMPDIFF(MINUTE,d.created_at,s.expires) minutes FROM sessions s JOIN session_details d ON d.digest=s.digest");
+  assert.ok(minutes >= 119 && minutes <= 121, "an administrator's session lasts two hours");
+
+  // Lock 1: nothing opens before two-step sign-in is on.
+  await admin("admin/overview", undefined, 403);
+  await admin("admin/broadcast", { title: "Hi", audience: "everyone" }, 403);
+  assert.deepEqual(await admin("auth/two-step"), { on: false, backupCodes: 0, required: true });
+  const { secret } = await admin("auth/two-step/start", { password }), step = Math.floor(Date.now() / 30000);
+  await admin("auth/two-step/confirm", { code: totp(secret, step - 1) });
+  await admin("admin/overview");
+  // Lock 2: the password alone is not enough.
+  assert.deepEqual(await stolen("auth/login", { email, password, role: "admin" }), { codeNeeded: true });
+  await stolen("admin/overview", undefined, 401);
+  // Lock 3: a browser left open can read, and must give the password again to change anything.
+  await admin("admin/broadcast", { title: "Hi", audience: "everyone" }, 201);
+  await sleepy();
+  await admin("admin/overview");
+  await admin("admin/broadcast", { title: "Hi", audience: "everyone" }, 428);
+  await admin("auth/confirm", { password: "not the password" }, 403);
+  await admin("admin/broadcast", { title: "Hi", audience: "everyone" }, 428);
+  await admin("auth/confirm", { password });
+  await admin("admin/broadcast", { title: "Hi", audience: "everyone" }, 201);
+  assert.equal((await db.query("SELECT COUNT(*) n FROM sessions"))[0][0].n, 1, "confirming replaces the old session");
+  // Lock 4: every sign-in is written down, and so are failed tries before it.
+  assert.ok((await admin("admin/audit")).some((e) => e.action === "signed_in_after_failed_tries"));
+});

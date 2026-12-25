@@ -20,7 +20,13 @@ async function turnOn() {
   const registration = await navigator.serviceWorker.register("/alerts.js");
   await navigator.serviceWorker.ready;
   const { key } = await api<{ key: string }>("push");
-  const made = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const made = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((problem) => {
+    // The browser's own service refused, before Iris was asked. Brave turns that service off by default.
+    if (problem?.name !== "AbortError") throw problem;
+    throw Error("brave" in navigator
+      ? "Brave turns alerts off by default. Open brave://settings/privacy, turn on “Use Google services for push messaging”, restart Brave and try again."
+      : "Your browser couldn’t reach its alert service. Check your connection, or try Chrome or Edge.");
+  });
   await api("push", { endpoint: made.endpoint });
 }
 

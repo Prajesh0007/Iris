@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Languages } from "lucide-react";
 import { translator } from "./translate";
 
 export const tongues = { en: "English", hi: "हिन्दी", ta: "தமிழ்", te: "తెలుగు" } as const;
@@ -28,15 +29,16 @@ export async function loadLanguage() {
   window.prompt = (text, value) => prompt.call(window, t(text ?? "", true), value);
 }
 
-export function LanguagePicker() {
+/** In the corner of every page shown before signing in, or as a field in the account settings. */
+export function LanguagePicker({ corner = false }: { corner?: boolean }) {
   const [tongue] = useState(storedLanguage);
   return (
-    <label>Language
-      <select value={tongue} onChange={(event) => {
+    <label className={corner ? "language-corner" : undefined}>{corner ? <Languages aria-hidden="true" /> : "Language"}
+      <select aria-label="Language" value={tongue} onChange={(event) => {
         try { localStorage.setItem("iris-language", event.target.value); } catch { /* Storage is blocked, so the choice can't be kept. */ }
         location.reload();
       }}>{Object.entries(tongues).map(([code, name]) => <option key={code} value={code} lang={code}>{name}</option>)}</select>
-      <small>Changes Iris’s menus and buttons. What people write stays in their own language.</small>
+      {!corner && <small>Changes Iris’s menus and buttons. What people write stays in their own language.</small>}
     </label>
   );
 }

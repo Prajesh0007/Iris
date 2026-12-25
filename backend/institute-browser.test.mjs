@@ -26,7 +26,7 @@ function totp(secret, step) {
 }
 
 test("New exam, class, security and family screens in Chromium", async (t) => {
-  const { db } = await startTestServer(t, port);
+  const { db } = await startTestServer(t, port, "test", { prepare: (_, env) => { env.REQUIRE_ADMIN_TWO_STEP = "true"; } });
   process.env.BACKEND_URL = "http://127.0.0.1:" + port;
   const settings = { host: "127.0.0.1", port: 5185, strictPort: true };
   let vite;
@@ -46,6 +46,8 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
   const { id: classId } = await calls.teacher("classes", { name: "Physics", students: ["ann@example.org", "ben@example.org"], term: "Autumn" }, 201);
 
   const errors = [];
+  let adminSecret;
+  const adminPassword = randomUUID();
   let shots = 0;
   async function visit(width, path = "/", reducedMotion = "reduce") {
     const page = await (await browser.newContext({ viewport: { width, height: 850 }, reducedMotion })).newPage();
@@ -275,6 +277,37 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
   await t.test("an administrator imports people and invites a parent, who sees only their child", async () => {
     const admin = await visit(1280, "/admin");
     await admin.signIn("admin");
+    await admin.page.getByRole("heading", { name: "Security", exact: true }).waitFor();
+    assert.equal(await admin.page.locator(".admin-sidebar nav button").count(), 1, "only Security opens before two-step sign-in is on");
+    await admin.fits("admin-locked");
+    await admin.click("Turn on two-step sign-in");
+    await admin.page.locator("dialog [name=password]").fill(password);
+    await admin.click("Continue");
+    await admin.page.getByText("I can’t scan it").click();
+    adminSecret = (await admin.page.locator(".setup-key").textContent()).replace(/\s/g, "");
+    await admin.page.locator("[name=code]").fill(totp(adminSecret, Math.floor(Date.now() / 30000)));
+    await admin.click("Turn on");
+    await admin.see("Save your backup codes");
+    await admin.click("I’ve saved them");
+    await admin.page.locator("[name=current]").fill(password);
+    for (const name of ["password", "repeat"]) await admin.page.locator(`form [name=${name}]`).fill(adminPassword);
+    await admin.click("Change password");
+    await admin.see("Password changed. Your other devices have been signed out.");
+    await admin.see("Sessions end by themselves after 2 hours.");
+    await admin.fits("admin-security");
+    await admin.click("Announcements");
+    // As if the screen had been left open for a while.
+    await db.execute("UPDATE session_details SET created_at=DATE_SUB(created_at,INTERVAL 16 MINUTE)");
+    await admin.page.locator("[name=title]").fill("Library opens late");
+    await admin.click("Send announcement");
+    await admin.see("Is it still you?");
+    await admin.fits("admin-confirm");
+    await admin.click("Cancel");
+    await admin.see("Nothing was changed.");
+    await admin.click("Send announcement");
+    await admin.page.locator("dialog [name=password]").fill(adminPassword);
+    await admin.click("Continue");
+    await admin.page.getByText(/^Sent to \d+ people\.$/).waitFor();
     await admin.click("Accounts");
     await admin.click("Import people");
     await admin.page.getByLabel("Pasted cells").fill("Name\tEmail\tRole\nDee Dee\tdee@example.org\tStudent\nNo Mail\tnope\tStudent");
@@ -341,7 +374,7 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
 
   await t.test("every page is in the chosen language, and what people wrote is not touched", async () => {
     // What this test typed in, and names that stay as they are.
-    const own = /\S+@\S+|Forces|Physics|Spring|spring|Autumn|Lab report|(ann|ben|teacher|admin) person|, ann( person)?(?!@)|Mum|Dee Dee|report\.pdf|Group 1|Clear so far|Yes(, it is)?|\bNo\b|Is question 1 right|Add a date here|Match the units|Smallest first|falling ball|ABCD 2345|\$[^$]+\$|\d+ (Dec|Jan)|Iris|Google|CSV|PDF|UTC|English|Chrome|Windows|Linux|\bMB\b|Ctrl K|Install|Add to Home screen|\/admin/g;
+    const own = /\S+@\S+|Forces|Physics|Spring|spring|Autumn|Lab report|Library opens late|(ann|ben|teacher|admin) person|, ann( person)?(?!@)|Mum|Dee Dee|report\.pdf|Group 1|Clear so far|Yes(, it is)?|\bNo\b|Is question 1 right|Add a date here|Match the units|Smallest first|falling ball|ABCD 2345|\$[^$]+\$|\d+ (Dec|Jan)|Iris|Google|CSV|PDF|UTC|English|Chrome|Windows|Linux|\bMB\b|Ctrl K|Install|Add to Home screen|\/admin/g;
     const english = (page) => page.evaluate((source) => {
       const found = new Set(), names = new RegExp(source, "g");
       const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -358,7 +391,7 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
     async function check(page, name) { await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector(".loading")); await page.waitForLoadState("networkidle"); const found = await english(page); if (found.length) left[name] = found; }
     const places = ["overview", "exams", "interviews", "results", "grades", "assignments", "library", "notebook", "timetable", "calendar", "notices", "classes", "attendance", "notifications", "account"];
     const teacher2 = await visit(1280);
-    await db.execute("DELETE FROM two_step");
+    await db.execute("DELETE t FROM two_step t JOIN users u ON u.id=t.user_id WHERE u.role<>'admin'");
     await teacher2.signIn("teacher");
     await teacher2.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
     for (const [who, visitor, codes] of [["student", ann, ["hi", "ta", "te"]], ["teacher", teacher2, ["te", "ta"]]])
@@ -382,17 +415,29 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
     await admin.page.reload();
     await check(admin.page, "admin sign-in hi");
     await admin.page.locator("[name=email]").fill("admin@example.org");
-    await admin.page.locator("[name=password]").fill(password);
+    await admin.page.locator("[name=password]").fill(adminPassword);
+    await admin.page.locator("button.primary").click();
+    await db.execute("UPDATE two_step SET last_step=0");
+    await admin.page.locator("[name=code]").fill(totp(adminSecret, Math.floor(Date.now() / 30000)));
     await admin.page.locator("button.primary").click();
     const links = admin.page.locator(".admin-sidebar nav button");
     await links.first().waitFor();
     for (let n = 0; n < await links.count(); n++) { await links.nth(n).click(); await check(admin.page, "admin hi " + n); }
+    // Signed in as a student or teacher, /admin shows a message and none of the administrator's tools.
+    for (const person of [ann, teacher2]) {
+      await person.page.goto(url + "/admin");
+      await person.page.locator(".solo-page h1").waitFor();
+      assert.equal(await person.page.locator(".admin-sidebar").count(), 0);
+    }
     for (const done of [ann, teacher2, admin]) await done.page.close();
     const guest = await visit(390);
-    await guest.page.evaluate(() => localStorage.setItem("iris-language", "ta"));
-    await guest.page.reload();
-    await check(guest.page, "landing ta");
-    await guest.fits("landing-ta");
+    for (const [path, code, name] of [["/", "ta", "landing"], ["/admin", "te", "admin-sign-in"], ["/admin/setup", "hi", "setup"]]) {
+      await guest.page.goto(url + path);
+      await guest.page.locator(".language-corner select").selectOption(code);
+      await guest.page.waitForFunction((c) => document.documentElement.lang === c && document.querySelector("h1"), code);
+      await check(guest.page, name + " " + code);
+      await guest.fits(name + "-" + code);
+    }
     assert.deepEqual(left, {});
   });
 

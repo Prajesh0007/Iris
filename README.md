@@ -102,6 +102,8 @@ These tools use tables that are added separately. See "Turning on the campus too
 ### Privacy, security and languages
 **Two-step sign-in** (Account, or Security for administrators) asks for a code from an authenticator app. Eight backup codes work once each. An administrator can turn it off for someone who lost both. If the only administrator does, delete their row from `two_step` in the database. Accounts with two-step sign-in can't use Google sign-in.
 
+**The administrator's address is not a secret**, so it has several locks. The server checks the role on every administrator request, administrators must turn on two-step sign-in before anything else opens, and any change needs a password given in the last 15 minutes. Their sessions end after two hours, and sign-ins are written to the activity log. Locally, set `REQUIRE_ADMIN_TWO_STEP=true` to require two-step sign-in as production does.
+
 **Your data** downloads everything Iris holds about a person as one JSON file. **Remove my account** asks an administrator. Approving deletes the name, email, photo, notes, messages, files and written answers, and leaves marks and attendance as "Former student". It can't be undone.
 
 **Parents** are invited by an administrator, from the student's row under Accounts. They read that student's results, attendance and assignments and change nothing. They see held results only after release.

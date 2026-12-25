@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from pydantic import Field
 
+import auth
 import features
 from auth import Account, auth_limit, digest, matches
 from db import DB, Model, check, parse
@@ -49,7 +50,9 @@ def enabled(db, user_id):
 @router.get("")
 def status(user: Account, db: DB):
     row = features.ready(db) and db.one("SELECT backup_codes FROM two_step WHERE user_id=%s AND confirmed", user["id"])
-    return {"on": bool(row), "backupCodes": len(parse(row["backup_codes"])) if row else 0}
+    state = {"on": bool(row), "backupCodes": len(parse(row["backup_codes"])) if row else 0}
+    # Tells the administrator's screen to ask for it before anything else.
+    return state | {"required": True} if user["role"] == "admin" and auth.admin_two_step and features.ready(db) else state
 
 
 class Confirmation(Model):

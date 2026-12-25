@@ -1,4 +1,4 @@
-import { t } from "./language";
+import { LanguagePicker, t } from "./language";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, BookOpen, GraduationCap, LogOut, Menu, Search, X } from "lucide-react";
@@ -359,7 +359,7 @@ export default function App() {
   useEffect(() => {
     document.title = academic ? t(page) + " | Iris" : "Iris";
   }, [page, academic]);
-  if (window.location.pathname === "/admin/setup") return <InitialAdminSetup />;
+  if (window.location.pathname === "/admin/setup") return <><InitialAdminSetup /><LanguagePicker corner /></>;
   if (user === undefined && sessionError)
     return (
       <main className="center stack">
@@ -379,7 +379,7 @@ export default function App() {
   if (user === undefined) return <div className="center"><Loading>Opening Iris…</Loading></div>;
   if (!user)
     return (
-      (window.location.pathname === "/admin" ? <AdminAuth
+      <>{window.location.pathname === "/admin" ? <AdminAuth
         done={(account) => {
           set(account);
           notifyTabs();
@@ -389,7 +389,7 @@ export default function App() {
           set(account);
           notifyTabs();
         }}
-      />)
+      />}<LanguagePicker corner /></>
     );
   const signOut = async () => {
     // Before the session ends, because removing this device needs it.

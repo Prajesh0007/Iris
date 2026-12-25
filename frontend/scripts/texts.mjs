@@ -90,7 +90,7 @@ for (const name of readdirSync(backend).filter((file) => file.endsWith(".py") &&
   }
 }
 // The activity log shows the names of actions.
-for (const name of ["administration.py", "family.py", "privacy.py"])
+for (const name of ["administration.py", "auth.py", "family.py", "privacy.py"])
   for (const [line] of readFileSync(path.join(backend, name), "utf8").matchAll(/ audit\(db.*/g))
     for (const [, action] of line.matchAll(/"([a-z]+(?:_[a-z]+)+)"/g)) add(action.replaceAll("_", " "), name);
 export const texts = [...found].map(([text, where]) => ({ text, where }));

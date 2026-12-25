@@ -2,12 +2,13 @@ import { locale } from "./language";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ClipboardList, Copy, Database, KeyRound, LayoutGrid, LogOut, LockKeyhole, MailPlus, Megaphone, ShieldCheck, Upload, Users, Search } from "lucide-react";
-import { api, useData, type User } from "./api";
+import { api, because, identity, useData, type User } from "./api";
 import { Columns } from "./charts";
 import { ImportPeople, Parents, Removals } from "./AdminTools";
+import { ChangePassword, Devices } from "./Account";
 import { TwoStep } from "./Security";
 import { Avatar } from "./photos";
-import { Aperture, Loading, PasswordField, Stat } from "./ui";
+import { Aperture, Loading, Modal, PasswordField, Stat } from "./ui";
 import "./administration.css";
 
 type Account = User & { approved: boolean; suspended: boolean; twoStep: number };
@@ -93,8 +94,42 @@ function Announce({ perform, busy, say }: { perform: (task: () => Promise<void>)
   </section>;
 }
 
+/** A change needs a password given in the last 15 minutes, so a screen left open is not enough. */
+function ConfirmIdentity() {
+  const [asked, ask] = useState<{ done: () => void; stop: (problem: Error) => void }>();
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  useEffect(() => {
+    identity.confirm = () => new Promise((done, stop) => { fail(""); ask({ done, stop }); });
+    return () => { identity.confirm = undefined; };
+  }, []);
+  if (!asked) return null;
+  const cancel = () => { ask(undefined); asked.stop(Error("Nothing was changed.")); };
+  return (
+    <Modal title="Confirm your password" busy={busy} close={cancel}>
+      <form className="stack" onSubmit={async (event) => {
+        event.preventDefault();
+        const password = new FormData(event.currentTarget).get("password");
+        wait(true); fail("");
+        try { await api("auth/confirm", { password }); ask(undefined); asked.done(); } catch (problem) { fail(because(problem)); } finally { wait(false); }
+      }}>
+        <h2>Is it still you?</h2>
+        <p>Iris asks again after 15 minutes before it changes anything here.</p>
+        <PasswordField name="password" label="Your password" autoComplete="current-password" minLength={1} />
+        {error && <div role="alert">{error}</div>}
+        <div className="row"><button type="button" disabled={busy} onClick={cancel}>Cancel</button><button className="primary" disabled={busy}>Continue</button></div>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Administration({ user, signOut }: { user: User; signOut: () => Promise<void> }) {
-  const [section, setSection] = useState<Section>("Overview");
+  const twoStep = useData<{ on: boolean; required?: boolean }>("auth/two-step");
+  const locked = Boolean(twoStep.data?.required && !twoStep.data.on);
+  const [chosenSection, setSection] = useState<Section>("Overview");
+  // The server refuses everything else until two-step sign-in is on.
+  const section = locked ? "Security" : chosenSection;
+  useEffect(() => { if (locked) setSection("Security"); }, [locked]);
   const [state, setState] = useState<State>("all");
   const [reset, setReset] = useState<{ email: string; link: string }>();
   const [search, setSearch] = useState("");
@@ -106,6 +141,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
   const [link, setLink] = useState("");
   const [confirmation, setConfirmation] = useState<{ account: Account; action: Action }>();
   const [chosen, choose] = useState<string[]>([]);
+  const [passwords, countPassword] = useState(0);
   const [importing, showImport] = useState(false);
   const [family, showFamily] = useState<Account>();
   const confirmButton = useRef<HTMLButtonElement>(null);
@@ -172,14 +208,16 @@ export default function Administration({ user, signOut }: { user: User; signOut:
     setConfirmation({ account, action }); setNotice(""); setError("");
   }
 
+  if (!twoStep.data && !twoStep.error) return <div className="center"><Loading>Opening Iris…</Loading></div>;
   return <div className="admin-shell">
+    <ConfirmIdentity />
     <a className="skip-link" href="#admin-main">Skip to main content</a>
     <aside className="admin-sidebar">
       <div className="admin-brand">
         <Aperture size={34} /> Iris<span>Administration</span>
       </div>
       <nav aria-label="Administration sections">
-        {(Object.entries(sections) as [Section, typeof Users][]).map(([name, Icon]) => (
+        {(Object.entries(sections) as [Section, typeof Users][]).filter(([name]) => !locked || name === "Security").map(([name, Icon]) => (
           <button key={name} aria-current={section === name ? "page" : undefined} onClick={() => changeSection(name)}>
             <Icon size={19} aria-hidden="true" />{name}
           </button>
@@ -210,7 +248,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
           <small>Shown once. It works once, for 24 hours, and only with this person’s email address. Check who is asking before you send it.</small>
         </div>
       </section>}
-      {section === "Security" && <TwoStep urge />}
+      {section === "Security" && <><TwoStep urge changed={twoStep.reload} /><ChangePassword changed={() => countPassword(passwords + 1)} /><Devices key={"devices" + passwords} hours={2} /></>}
       {section === "Accounts" && <Removals changed={accounts.reload} />}
       {importing && <ImportPeople close={() => showImport(false)} done={accounts.reload} />}
       {family && <Parents student={family} close={() => showFamily(undefined)} />}

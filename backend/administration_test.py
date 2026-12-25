@@ -8,8 +8,11 @@ import bcrypt
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from fastapi.routing import APIRoute
+
 import administration as access
 import auth
+import server
 from db import transaction
 from server import app
 
@@ -51,9 +54,19 @@ class AccessControlTest(TestCase):
     def test_only_admin_can_access_dashboard_routes(self):
         for user in (self.student, self.teacher):
             with self.assertRaises(HTTPException) as failure:
-                access.administrator(user)
+                access.administrator(user, Mock(), self.db)
             self.assertEqual(failure.exception.status_code, 403)
-        self.assertEqual(access.administrator(self.admin), self.admin)
+        for ready, two_step, recent, method, status in (
+            (False, False, False, "POST", None), (True, False, True, "GET", 403),
+            (True, True, False, "GET", None), (True, True, False, "POST", 428), (True, True, True, "POST", None),
+        ):
+            with (patch("administration.features.ready", return_value=ready), patch("administration.auth.admin_two_step", True),
+                  patch("administration.twostep.enabled", return_value=two_step), patch("administration.auth.recent", return_value=recent)):
+                try:
+                    self.assertEqual(access.administrator(self.admin, Mock(method=method), self.db), self.admin)
+                    self.assertIsNone(status)
+                except HTTPException as failure:
+                    self.assertEqual(failure.status_code, status)
         with self.assertRaises(HTTPException) as failure:
             auth.academic_account(self.admin)
         self.assertEqual(failure.exception.status_code, 403)
@@ -173,6 +186,19 @@ class AccessControlTest(TestCase):
                     access.create_initial_admin(data, SimpleNamespace())
                 self.assertEqual(failure.exception.status_code, 409)
                 self.db.run.assert_not_called()
+
+    def test_every_administrator_address_checks_the_role(self):
+        def checks(part):
+            return part.call is access.administrator or any(map(checks, part.dependencies))
+
+        routers = [part.router for part in vars(server).values() if hasattr(part, "router")]
+        routes = [r for router in routers for r in router.routes if isinstance(r, APIRoute) and r.path.startswith("/admin")]
+        self.assertGreaterEqual(len(routes), 20)
+        self.assertEqual([r.path for r in routes if not checks(r.dependant)], [])
+        for role in ("student", "teacher", "parent"):
+            with self.assertRaises(HTTPException) as failure:
+                access.administrator({"role": role}, Mock(), self.db)
+            self.assertEqual(failure.exception.status_code, 403)
 
     @patch("administration.env", return_value="s" * 32)
     @patch("administration.auth_limit")

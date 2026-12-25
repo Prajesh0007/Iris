@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { CalendarRange, DoorOpen, Pencil, Share2, Trash2, Users } from "lucide-react";
+import { CalendarRange, CopyPlus, DoorOpen, Pencil, Share2, Trash2, Users } from "lucide-react";
 import { useData } from "./api";
-import { JoinClass, ShareClass } from "./ClassTools";
+import { Polls } from "./Activities";
+import { CopyClass, JoinClass, ShareClass } from "./ClassTools";
 import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
 import { Avatar } from "./photos";
@@ -56,9 +57,11 @@ export default function Classes({ teacher }: { teacher: boolean }) {
   const upgraded = useFeatures();
   const [sharing, share] = useState<Row>();
   const [joins, count] = useState(0);
+  const [copying, copy] = useState<Row>();
   return (
     <>
     {!teacher && upgraded && <JoinClass joined={() => { count(joins + 1); totals.reload(); }} />}
+    {upgraded && <Polls key={"polls" + joins} teacher={teacher} />}
     <Records
       key={joins} path="classes" noun="class" Icon={Users} teacher={teacher} refresh={totals.reload}
       empty={teacher ? "Add a class to share work with it and take attendance." : "Join a class with the code from your teacher, or wait until they add you."}
@@ -73,6 +76,7 @@ export default function Classes({ teacher }: { teacher: boolean }) {
       })}
     >
       {(rows, { edit, remove, reload }) => (<>
+        {copying && <CopyClass row={copying} close={() => copy(undefined)} done={() => { copy(undefined); reload(); }} />}
         {sharing && <ShareClass row={sharing} close={() => share(undefined)} changed={reload} />}
         <div className="cards">
           {rows.map((row) => {
@@ -103,6 +107,7 @@ export default function Classes({ teacher }: { teacher: boolean }) {
                   {!row.locked && <div className="row">
                     <button aria-label={"Edit " + row.name} onClick={() => edit(row)}><Pencil aria-hidden="true" />Edit class</button>
                     {upgraded && <button aria-label={"Share " + row.name} onClick={() => share(row)}><Share2 aria-hidden="true" />Share</button>}
+                    {upgraded && <button aria-label={"Copy " + row.name + " to a new semester"} onClick={() => copy(row)}><CopyPlus aria-hidden="true" />New semester</button>}
                     <button className="icon-button" aria-label={"Delete " + row.name} onClick={() => remove(row, "Delete this class? A class with attendance or shared work is kept.")}><Trash2 aria-hidden="true" /></button>
                   </div>}
                 </>}

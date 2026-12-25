@@ -20,20 +20,23 @@ import {
   Flag,
   Eye,
 } from "lucide-react";
-import { api, percent, useData, when, because } from "./api";
+import { api, percent, useData, usePaged, when, because } from "./api";
 import Analytics from "./Analytics";
 import { Bars, Trend } from "./charts";
 import { useTests, Verdicts, Workbench } from "./Code";
 import { Composer, questionTypes } from "./Composer";
 import { Allowances, Practised } from "./ExamTools";
-import { QuestionAnswer, StoredPaper } from "./PaperView";
+import { KeyFix, RecheckPanel } from "./Marking";
+import { answered, isAutomatic, keyText, Prompt, QuestionAnswer, StoredPaper } from "./PaperView";
+import type { Question } from "./PaperView";
+import { Rich } from "./Rich";
 import { useFeatures } from "./features";
 import { LiveForm, LiveList, LiveRoom } from "./Live";
 import { Avatar } from "./photos";
 import { Practice } from "./Practice";
 import type { GuidePart } from "./QuestionTools";
 import { languages, useLanguages } from "./run";
-import type { CodeTest, Language } from "./run";
+import type { Language } from "./run";
 import { Aperture, Chips, Empty, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
 type Kind = "interview" | "exam";
 type Entry = {
@@ -59,23 +62,6 @@ type Entry = {
   extraMinutes: number;
   mine: number;
 };
-type Question = {
-  id: string;
-  type: string;
-  questionText: string;
-  points: number;
-  options?: string[];
-  language?: Language;
-  starter?: string;
-  tests?: CodeTest[];
-  hiddenTests?: number;
-};
-const isAutomatic = (type: string) =>
-  ["mcq", "multiple", "exact"].includes(type);
-const answered = (value: Answer | undefined) =>
-  Array.isArray(value)
-    ? value.length > 0
-    : String(value ?? "").trim().length > 0;
 type Attempt = {
   id: string;
   questions: Question[];
@@ -112,7 +98,8 @@ export function Catalog({
   lock: (b: boolean) => void;
   results: () => void;
 }) {
-  const { data, error, reload } = useData<Entry[]>("exams");
+  const [query, search] = useState("");
+  const { data, error, reload, more, busy: turning } = usePaged<Entry>("exams", query);
   const upgraded = useFeatures();
   const live = useData<any[]>(kind === "interview" && upgraded ? "live" : "");
   const [choosing, choose] = useState(false);
@@ -121,7 +108,6 @@ export function Catalog({
   const [compose, edit] = useState<false | "written" | "coding" | "mcq">(false),
     [entry, select] = useState<Entry>(),
     [attempt, start] = useState<Attempt>(),
-    [query, search] = useState(""),
     [failure, fail] = useState(""),
     [busy, wait] = useState(false);
   const [editing, setEditing] = useState<{ id: string; data: any }>();
@@ -258,6 +244,7 @@ export function Catalog({
           ))}
         </div>
       )}
+      {more && <div><button disabled={turning} onClick={() => void more()}>{turning ? "Loading…" : "Show older"}</button></div>}
       {entry && (
         <Modal title={entry.title} busy={busy} close={() => select(undefined)}>
             <h2>{entry.title}</h2>
@@ -419,25 +406,23 @@ function Preview({ id, edit, analyse }: { id: string; edit: (data: any) => void;
           <button onClick={() => edit(data)}>Edit assessment</button>
         )}
         {data && !data.editable && (
-          <small>Duplicate to edit after the first attempt.</small>
+          <small>Duplicate to edit after the first attempt. A wrong answer can still be corrected here.</small>
         )}
       </div>
+      {data?.drawCount && <p className="notice-line">Each student gets {data.drawCount} of these {data.questions.length} questions, chosen at random.</p>}
       {data?.questions.map((q: any, i: number) => (
         <div key={q.id}>
           <b>
-            {i + 1}. {q.questionText}
+            {i + 1}. <Rich>{q.questionText}</Rich>
           </b>
+          {q.image && <img className="question-image small" src={q.image} alt={"Picture for question " + (i + 1)} />}
           <p>
             {questionTypes[q.type as keyof typeof questionTypes]}, {q.points} points.{" "}
-            {q.options &&
-              "Answer: " +
-                (q.correctOptionIndexes ?? [q.correctOptionIndex])
-                  .map((index: number) => q.options[index])
-                  .join(", ")}
-            {q.exactAnswer && "Answer: " + q.exactAnswer}
+            {isAutomatic(q.type) && <>Answer: <Rich>{String(keyText(q))}</Rich></>}
             {q.language && `${languages[q.language as Language]}, ${q.tests.length} ${q.tests.length === 1 ? "test" : "tests"}.`}
             {q.guide && " Marks for " + q.guide.map((part: GuidePart) => `${part.name} (${part.points})`).join(", ") + "."}
           </p>
+          {upgraded && !data.editable && !data.practice && <KeyFix exam={id} q={q} saved={reload} />}
         </div>
       ))}
     </>
@@ -655,7 +640,7 @@ function Session({
           <small>
             Question {index + 1} of {questions.length}, {q.points} {q.points === 1 ? "point" : "points"}
           </small>
-          <h2>{q.questionText}</h2>
+          <Prompt q={q} />
           <QuestionAnswer q={q} value={answers[q.id]} change={answer} disabled={busy || seconds === 0} />
           <div className="row">
             <button
@@ -727,7 +712,7 @@ function Session({
                 send(true);
             }}
           >
-            Submit {entry.kind}
+            {"Submit " + entry.kind}
           </button>
         </section>
       </div>
@@ -735,7 +720,7 @@ function Session({
   );
 }
 export function Results({ teacher }: { teacher: boolean }) {
-  const { data, error, reload } = useData("submissions"),
+  const { data, error, reload, more, busy } = usePaged<any>("submissions", "", 200),
     [item, select] = useState<any>(),
     [query, search] = useState("");
   const [state, setState] = useState("all");
@@ -748,7 +733,7 @@ export function Results({ teacher }: { teacher: boolean }) {
         .toLowerCase()
         .includes(query.toLowerCase()),
     ) || [];
-  const matches = found.filter((r) => state === "all" || r.status === state);
+  const matches = found.filter((r) => state === "all" || (state === "recheck" ? r.recheck && !r.recheck.answered : r.status === state));
   const subjects = [...new Set<string>((data ?? []).map((r) => r.subject).filter(Boolean))].sort();
   // An attempt that was taken again no longer counts.
   const graded = matches.filter((r) => r.status === "Graded" && r.maximum > 0 && !r.replaced);
@@ -789,7 +774,7 @@ export function Results({ teacher }: { teacher: boolean }) {
           <RefreshCw />
         </button>
       </div>
-      {data && data.length > 0 && <Chips label="Filter by result" value={state} choose={setState} options={[{ value: "all", name: "All", count: found.length }, ...["Pending review", "Graded", "Awaiting release"].map((value) => ({ value, name: value, count: found.filter((r) => r.status === value).length })).filter((option) => option.count || option.value === state)]} />}
+      {data && data.length > 0 && <Chips label="Filter by result" value={state} choose={setState} options={[{ value: "all", name: "All", count: found.length }, ...[...["Pending review", "Graded", "Awaiting release"].map((value) => ({ value, name: value, count: found.filter((r) => r.status === value).length })), { value: "recheck", name: "Re-check asked", count: found.filter((r) => r.recheck && !r.recheck.answered).length }].filter((option) => option.count || option.value === state)]} />}
       {error && <div role="alert">{error}</div>}
       {!data && !error && <Loading />}
       {data?.length === 0 && <Empty Icon={Check} title="No submissions yet">Completed exams and interviews will appear here.</Empty>}
@@ -817,6 +802,7 @@ export function Results({ teacher }: { teacher: boolean }) {
               {r.subject && r.subject + ". "}Submitted {when(r.submittedAt)}
             </small>
           </div>
+          {r.recheck && !r.recheck.answered && <span className="pill warning">Re-check asked</span>}
           {r.replaced && <span className="pill warning">Earlier attempt</span>}
           <span className="pill">
             {r.status === "Graded" ? r.score + " / " + r.maximum : r.status}
@@ -824,6 +810,7 @@ export function Results({ teacher }: { teacher: boolean }) {
           {r.held ? <Lock aria-label={teacher ? "Not released to students" : "Not released yet"} /> : <ArrowRight aria-hidden="true" />}
         </button>
       ))}
+      {more && <div><button disabled={busy} onClick={() => void more()}>{busy ? "Loading…" : "Show older"}</button></div>}
     </>
   );
 }
@@ -903,7 +890,7 @@ function Review({ item, teacher, back }: any) {
       {data?.map((q, i) => (
         <section className="panel stack" key={i}>
           <b>
-            {i + 1}. {q.question}
+            {i + 1}. <Rich>{q.question}</Rich>
           </b>
           {q.language && q.answer ? (
             teacher ? <CodeReview question={q} owner={item.id} done={(result) => {
@@ -952,6 +939,7 @@ function Review({ item, teacher, back }: any) {
         </section>
       ))}
       {(error || failure) && <div role="alert">{error || failure}</div>}
+      {data && <RecheckPanel id={item.id} recheck={item.recheck ?? null} teacher={teacher} open={item.status === "Graded" && !item.replaced} />}
       {teacher && data ? (
         <>
           <label>

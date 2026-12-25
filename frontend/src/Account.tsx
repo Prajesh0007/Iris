@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Laptop, Monitor, Moon, Smartphone, Sun } from "lucide-react";
 import { api, useData, when, type User, because } from "./api";
 import GoogleLogin from "./GoogleLogin";
+import { LanguagePicker } from "./language";
+import { MyData, TwoStep } from "./Security";
 import { Aperture, Loading, PasswordField, useTheme, type Theme } from "./ui";
 
 type Device = { id: string; device: string; createdAt: string | null; current: boolean };
@@ -87,11 +89,14 @@ export default function Account({ user }: { user: User }) {
             <label key={value}><input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)} /><Icon aria-hidden="true" />{name}</label>
           ))}
         </fieldset>
+        <LanguagePicker />
         <GoogleLogin role={user.role} link complete={() => {}} />
       </section>
       {user.role !== "admin" && <PhoneAlerts />}
       <ChangePassword changed={devices.reload} />
+      <TwoStep urge={user.role === "teacher"} />
       <Devices {...devices} />
+      <MyData role={user.role} />
     </div>
   );
 }

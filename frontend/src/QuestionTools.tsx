@@ -6,8 +6,8 @@ import type { Imported } from "./importQuestions";
 import { Empty, Loading, Modal } from "./ui";
 
 export type GuidePart = { name: string; points: number; earned?: number };
-type Saved = { id: string; subject: string; type: string; questionText: string; points: number; category: string; difficulty: string };
-const kinds: Record<string, string> = { mcq: "Multiple choice", multiple: "Select all", exact: "Short answer", written: "Written", coding: "Code" };
+type Saved = { id: string; subject: string; type: string; questionText: string; points: number; category: string; difficulty: string; hasImage?: boolean };
+const kinds: Record<string, string> = { mcq: "Multiple choice", multiple: "Select all", exact: "Short answer", number: "Number", matching: "Matching", ordering: "Ordering", written: "Written", coding: "Code" };
 const levels: Record<string, string> = { foundation: "Foundation", intermediate: "Intermediate", advanced: "Advanced" };
 
 /** Splits a question's marks into named parts, so every answer is marked the same way. */
@@ -70,7 +70,13 @@ export function BankPicker({ room, add, close }: { room: number; add: (questions
         ))}</ul>
         {found.length > 100 && <small>Showing the newest 100 of {found.length}. Search to narrow them down.</small>}
       </>}
-      <div className="row"><button type="button" onClick={close}>Close</button><button type="button" className="primary" disabled={!chosen.length} onClick={() => add(data!.filter((q) => chosen.includes(q.id)))}>Add {chosen.length || ""} to this paper</button></div>
+      <div className="row"><button type="button" onClick={close}>Close</button><button type="button" className="primary" disabled={!chosen.length} onClick={async () => {
+        try {
+          fail("");
+          // Pictures stay on the server until a question is really used.
+          add(await Promise.all(data!.filter((q) => chosen.includes(q.id)).map((q) => (q.hasImage ? api<Saved>("question-bank/" + q.id) : q))));
+        } catch (problem) { fail(because(problem)); }
+      }}>Add {chosen.length || ""} to this paper</button></div>
     </Modal>
   );
 }

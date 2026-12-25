@@ -35,7 +35,7 @@ def book(db, class_id, only=None, student=False):
     one, params = (" AND s.{}=%s", (only,)) if only else ("", ())
     exams = db.all(
         """SELECT e.id,e.title,e.kind,e.owner_id,e.created_at at,p.closes_at closes,COALESCE(p.held AND p.released_at IS NULL,0) held,
-        (SELECT SUM(q.points) FROM assessment_questions q WHERE q.exam_id=e.id) maximum
+        (SELECT SUM(q.points)*COALESCE(MAX(d.amount)/COUNT(*),1) FROM assessment_questions q LEFT JOIN exam_draws d ON d.exam_id=q.exam_id WHERE q.exam_id=e.id) maximum
         FROM exams e JOIN exams_class_targets t ON t.record_id=e.id AND t.class_id=%s LEFT JOIN exam_policies p ON p.exam_id=e.id
         LEFT JOIN practice_papers x ON x.exam_id=e.id WHERE e.publication_state='published' AND x.exam_id IS NULL ORDER BY e.created_at,e.id""", class_id,
     )
@@ -67,14 +67,22 @@ def book(db, class_id, only=None, student=False):
                 cells[email][exam["id"]] = {"state": "waiting"}
             elif exam["closes"] and exam["closes"] < time() * 1000 and (exam["id"], email) not in later:
                 cells[email][exam["id"]] = {"state": "missing", "score": 0, "maximum": int(exam["maximum"] or 0)}
+    teams = {}
+    for row in db.all("SELECT g.task_id,g.name,LOWER(g.email) email FROM project_groups g JOIN tasks_class_targets t ON t.record_id=g.task_id AND t.class_id=%s", class_id):
+        teams.setdefault((row["task_id"], row["name"]), []).append(row["email"])
+    mates = {(task, email): group for (task, _), group in teams.items() for email in group}
+    # A student in a project group is marked on work that somebody else may have handed in.
+    mine = """ AND (s.student_email=%s OR EXISTS(SELECT 1 FROM project_groups a JOIN project_groups b ON b.task_id=a.task_id AND b.name=a.name
+        WHERE a.task_id=s.task_id AND a.email=s.student_email AND b.email=%s))""" if only else ""
     work = {}
     for row in db.all(
         """SELECT s.task_id,LOWER(s.student_email) email,r.score,r.maximum FROM task_submissions s JOIN tasks_class_targets t ON t.record_id=s.task_id AND t.class_id=%s
-        LEFT JOIN work_reviews r ON r.submission_id=s.id WHERE 1=1""" + one.format("student_email") + " ORDER BY s.submitted_at,s.id", class_id, *params,
+        LEFT JOIN work_reviews r ON r.submission_id=s.id WHERE 1=1""" + mine + " ORDER BY s.submitted_at,s.id", class_id, *params, *params,
     ):
         # The latest marked file counts. A newer one that is still waiting does not hide it.
-        if row["score"] is not None or (row["task_id"], row["email"]) not in work:
-            work[row["task_id"], row["email"]] = row
+        for email in mates.get((row["task_id"], row["email"]), [row["email"]]):
+            if row["score"] is not None or (row["task_id"], email) not in work:
+                work[row["task_id"], email] = row
     now = datetime.now(UTC)
     for task in db.all(
         """SELECT t.id,t.title,t.deadline,COALESCE(d.maximum,10) maximum,COALESCE(d.allow_late,0) late FROM tasks t

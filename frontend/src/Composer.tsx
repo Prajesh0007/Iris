@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, BookmarkPlus, Check, CheckSquare, CircleDot, Code2, Copy, Eye, Library, PenLine, Plus, Send, Sheet, TextCursorInput, Trash2, TriangleAlert, WandSparkles } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowLeft, ArrowUp, BookmarkPlus, Check, CheckSquare, CircleDot, Code2, Copy, Eye, Hash, ImagePlus, Library, Link2, PenLine, Plus, Send, Sheet, TextCursorInput, Trash2, TriangleAlert, WandSparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api, useData, because } from "./api";
 import { CodeEditor, Workbench } from "./Code";
@@ -9,7 +9,9 @@ import { BankPicker, GuideEditor, Importer } from "./QuestionTools";
 import type { GuidePart } from "./QuestionTools";
 import { languages, useLanguages, useRunner } from "./run";
 import type { CodeTest, Language } from "./run";
-import { PaperView, letter } from "./PaperView";
+import { PaperView, isAutomatic, letter } from "./PaperView";
+import { shrink } from "./photos";
+import { hasFormula, Rich } from "./Rich";
 import { Section, Switch } from "./ui";
 
 export function Audience({ value = "" }: { value?: string }) {
@@ -27,11 +29,14 @@ export function Audience({ value = "" }: { value?: string }) {
   );
 }
 
-type QuestionKind = "mcq" | "exact" | "multiple" | "written" | "coding";
+type QuestionKind = "mcq" | "exact" | "multiple" | "number" | "matching" | "ordering" | "written" | "coding";
 export const questionTypes: Record<QuestionKind, string> = {
   mcq: "Multiple choice, one correct",
   exact: "Short answer, exact match",
   multiple: "Multiple answer, select all that apply",
+  number: "Number, with a margin",
+  matching: "Matching pairs",
+  ordering: "Put in order",
   written: "Written, marked by you",
   coding: "Code, run against your tests",
 };
@@ -39,6 +44,9 @@ const quick: { type: QuestionKind; name: string; Icon: LucideIcon }[] = [
   { type: "mcq", name: "Multiple choice", Icon: CircleDot },
   { type: "multiple", name: "Select all", Icon: CheckSquare },
   { type: "exact", name: "Short answer", Icon: TextCursorInput },
+  { type: "number", name: "Number", Icon: Hash },
+  { type: "matching", name: "Matching", Icon: Link2 },
+  { type: "ordering", name: "Ordering", Icon: ArrowDownUp },
   { type: "written", name: "Written", Icon: PenLine },
   { type: "coding", name: "Code", Icon: Code2 },
 ];
@@ -50,6 +58,11 @@ type DraftQuestion = {
   options: string[];
   selected: number[];
   exactAnswer: string;
+  numberAnswer: string;
+  tolerance: string;
+  pairs: { left: string; right: string }[];
+  items: string[];
+  image: string | null;
   category: string;
   difficulty: string;
   scoring: string;
@@ -62,6 +75,7 @@ type DraftQuestion = {
 const makeQuestion = (id: number, type: QuestionKind): DraftQuestion => ({
   id, type, questionText: "", points: 5, options: ["", "", "", ""], selected: [], exactAnswer: "", category: "",
   difficulty: "foundation", scoring: "exact", penalty: 0, language: "python", starter: "", tests: [], guide: [],
+  numberAnswer: "", tolerance: "", pairs: [{ left: "", right: "" }, { left: "", right: "" }, { left: "", right: "" }], items: ["", "", ""], image: null,
 });
 /** A stored question in the form the builder edits. */
 const editable = (q: any, id: number): DraftQuestion => ({
@@ -69,6 +83,8 @@ const editable = (q: any, id: number): DraftQuestion => ({
   ...q,
   id,
   language: q.language ?? "",
+  numberAnswer: String(q.numberAnswer ?? ""),
+  tolerance: q.tolerance ? String(q.tolerance) : "",
   selected: q.correctOptionIndexes ?? (q.correctOptionIndex === undefined ? [] : [q.correctOptionIndex]),
 });
 const marksByHand = (type: QuestionKind) => type === "written" || type === "coding";
@@ -83,6 +99,10 @@ const storable = (q: DraftQuestion) => ({
   ...(q.type === "mcq" ? { options: q.options, correctOptionIndex: q.selected[0] } : {}),
   ...(q.type === "multiple" ? { options: q.options, correctOptionIndexes: q.selected, scoring: q.scoring } : {}),
   ...(q.type === "exact" ? { exactAnswer: q.exactAnswer } : {}),
+  ...(q.type === "number" ? { numberAnswer: Number(q.numberAnswer), tolerance: Number(q.tolerance || 0) } : {}),
+  ...(q.type === "matching" ? { pairs: q.pairs, scoring: q.scoring } : {}),
+  ...(q.type === "ordering" ? { items: q.items, scoring: q.scoring } : {}),
+  ...(q.image ? { image: q.image } : {}),
   ...(q.type === "coding" && q.language ? { language: q.language, starter: q.starter, tests: q.tests.map(({ input, output, hidden }) => ({ input, output, hidden: Boolean(hidden) })) } : {}),
   ...(marksByHand(q.type) && q.guide.length ? { guide: q.guide.map(({ name, points }) => ({ name, points })) } : {}),
 });
@@ -92,6 +112,10 @@ function missing(q: DraftQuestion) {
   if (["mcq", "multiple"].includes(q.type) && q.options.some((option) => !option.trim())) return "the options";
   if (q.type === "multiple" ? q.selected.length < 2 : q.type === "mcq" && q.selected.length !== 1) return "the correct options";
   if (q.type === "exact" && !q.exactAnswer.trim()) return "the accepted answer";
+  if (q.type === "number" && (!q.numberAnswer.trim() || !Number.isFinite(Number(q.numberAnswer)))) return "the right number";
+  const texts = q.type === "matching" ? [q.pairs.map((pair) => pair.left), q.pairs.map((pair) => pair.right)] : q.type === "ordering" ? [q.items] : [];
+  if (texts.flat().some((text) => !text.trim())) return q.type === "matching" ? "both sides of every pair" : "every item";
+  if (texts.some((list) => new Set(list.map((text) => text.trim())).size < list.length)) return "different text for each one";
   if (marksByHand(q.type) && q.guide.length && (q.guide.some((part) => !part.name.trim()) || q.guide.reduce((sum, part) => sum + part.points, 0) !== q.points)) return `a marking guide that adds up to ${q.points}`;
   return "";
 }
@@ -197,9 +221,52 @@ function Choices({ q, patch }: { q: DraftQuestion; patch: (changes: Partial<Draf
   );
 }
 
+/** The pairs to match, or the items to put in order. Students get them mixed. */
+function Lists({ q, patch }: { q: DraftQuestion; patch: (changes: Partial<DraftQuestion>) => void }) {
+  const matching = q.type === "matching", size = matching ? q.pairs.length : q.items.length;
+  const remove = (n: number) => patch(matching ? { pairs: q.pairs.filter((_, k) => k !== n) } : { items: q.items.filter((_, k) => k !== n) });
+  return (
+    <div className="stack">
+      <small>{matching ? "Write each pair side by side. Students see the right-hand side mixed." : "Write them in the right order. Students see them mixed."}</small>
+      {Array.from({ length: size }, (_, n) => (
+        <div className="pair-row" key={n}>
+          <b className="letter" aria-hidden="true">{n + 1}</b>
+          {matching ? <>
+            <input aria-label={"Left side " + (n + 1)} placeholder="Force" maxLength={200} required value={q.pairs[n].left} onChange={(e) => patch({ pairs: q.pairs.map((pair, k) => (k === n ? { ...pair, left: e.target.value } : pair)) })} />
+            <input aria-label={"Right side " + (n + 1)} placeholder="newton" maxLength={200} required value={q.pairs[n].right} onChange={(e) => patch({ pairs: q.pairs.map((pair, k) => (k === n ? { ...pair, right: e.target.value } : pair)) })} />
+          </> : <input aria-label={"Item " + (n + 1)} maxLength={200} required value={q.items[n]} onChange={(e) => patch({ items: q.items.map((item, k) => (k === n ? e.target.value : item)) })} />}
+          <button type="button" className="icon-button" aria-label={(matching ? "Remove pair " : "Remove item ") + (n + 1)} disabled={size <= 2} onClick={() => remove(n)}><Trash2 aria-hidden="true" /></button>
+        </div>
+      ))}
+      <div><button type="button" disabled={size >= 8} onClick={() => patch(matching ? { pairs: [...q.pairs, { left: "", right: "" }] } : { items: [...q.items, ""] })}><Plus aria-hidden="true" />{matching ? "Add pair" : "Add item"}</button></div>
+    </div>
+  );
+}
+
+function PictureField({ q, patch }: { q: DraftQuestion; patch: (changes: Partial<DraftQuestion>) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [error, fail] = useState("");
+  return (
+    <div className="stack">
+      {q.image && <img className="question-image small" src={q.image} alt="The picture students see" />}
+      <div className="tools">
+        <input ref={input} type="file" accept="image/*" className="sr-only" tabIndex={-1} aria-label="Question picture" onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          try { fail(""); patch({ image: await shrink(file, 1100, 160_000) }); } catch (problem) { fail(because(problem)); }
+        }} />
+        <button type="button" onClick={() => input.current?.click()}><ImagePlus aria-hidden="true" />{q.image ? "Change picture" : "Add picture"}</button>
+        {q.image && <button type="button" onClick={() => patch({ image: null })}><Trash2 aria-hidden="true" />Remove picture</button>}
+      </div>
+      {error && <div role="alert">{error}</div>}
+    </div>
+  );
+}
+
 const levels = { foundation: "Foundation", intermediate: "Intermediate", advanced: "Advanced" } as const;
 /** A rough guide to how long a question takes, in minutes. */
-const pace = (q: DraftQuestion) => (q.type === "coding" ? 10 : q.type === "written" ? Math.max(3, q.points * 1.5) : q.type === "multiple" ? 1.5 : 1);
+const pace = (q: DraftQuestion) => (q.type === "coding" ? 10 : q.type === "written" ? Math.max(3, q.points * 1.5) : ["multiple", "matching", "ordering", "number"].includes(q.type) ? 1.5 : 1);
 
 /** The paper at a glance, and the mistakes that are easy to miss in a long one. */
 function PaperSummary({ questions, minutes, practice }: { questions: DraftQuestion[]; minutes: number; practice: boolean }) {
@@ -257,6 +324,7 @@ export function Composer({ kind, close, id, initial, first }: {
   const form = useRef<HTMLFormElement>(null);
   const [minutes, setMinutes] = useState<number>(initial?.durationMinutes ?? 30);
   const [detailed, setDetailed] = useState(Boolean(initial));
+  const [draw, setDraw] = useState<string>(initial?.drawCount ? String(initial.drawCount) : "");
   const [looking, look] = useState(false);
   /** The steps along the top follow the fields as they are filled in. */
   function follow() {
@@ -304,6 +372,7 @@ export function Composer({ kind, close, id, initial, first }: {
       jump("question-" + incomplete.id);
       return;
     }
+    if (draw && new Set(questions.map((q) => q.points)).size > 1) return fail("To give each student a random set, make every question worth the same points.");
     wait(true); fail("");
     const draft = submitter?.value === "draft";
     try {
@@ -320,6 +389,7 @@ export function Composer({ kind, close, id, initial, first }: {
         shuffleQuestions: f.has("shuffle"),
         closesAt: instant(f.get("closes")),
         practice,
+        drawCount: Number(draw) || null,
         holdResults: f.has("hold"),
         trackFocus: f.has("focus"),
         accessCode: removeCode || practice ? "" : String(f.get("code") || "").trim() || null,
@@ -339,7 +409,7 @@ export function Composer({ kind, close, id, initial, first }: {
   const field = (name: string) => String(new FormData(form.current!).get(name) ?? "");
   // The form stays on the page, only hidden, so nothing typed is lost while looking at the paper.
   return (<>
-    {looking && <PaperView leave="Back to editing" back={() => look(false)} paper={{ title: field("title"), subject: field("subject"), description: field("description"), durationMinutes: minutes, practice, shuffleQuestions: new FormData(form.current!).has("shuffle"), questions: questions.map((q) => ({ ...storable(q), id: String(q.id) })) }} />}
+    {looking && <PaperView leave="Back to editing" back={() => look(false)} paper={{ title: field("title"), subject: field("subject"), description: field("description"), durationMinutes: minutes, practice, shuffleQuestions: new FormData(form.current!).has("shuffle"), drawCount: Number(draw) || null, questions: questions.map((q) => ({ ...storable(q), id: String(q.id) })) }} />}
     <form className="composer exam-composer" ref={form} onSubmit={save} onInput={follow} hidden={looking}>
       <div className="row composer-head">
         <button type="button" onClick={() => { if (confirm("Discard unsaved changes?")) close(); }}><ArrowLeft aria-hidden="true" />Cancel</button>
@@ -391,6 +461,7 @@ export function Composer({ kind, close, id, initial, first }: {
             {exam && <Switch title="Make this a practice test" checked={practice} onChange={(event) => setPractice(event.target.checked)}>Students take it as often as they like, with no timer, and see the right answers at once. It never counts towards a grade.</Switch>}
             {!practice && <label>Access code (optional)<input name="code" autoComplete="off" spellCheck={false} maxLength={40} disabled={removeCode} placeholder={initial?.hasAccessCode ? "Leave empty to keep the current code" : ""} /><small>Students type this to start. Read it out when everyone is ready.</small></label>}
             {!practice && initial?.hasAccessCode && <Switch title="Remove the access code" checked={removeCode} onChange={(event) => setRemoveCode(event.target.checked)} />}
+            <label>Questions for each student (optional)<input type="number" min="1" max={Math.max(1, questions.length - 1)} disabled={questions.length < 2} value={draw} placeholder={"All " + questions.length} onChange={(event) => setDraw(event.target.value)} /><small>Give each student a random set of this many. Add more questions than that, for example from your question bank, all worth the same points.</small></label>
             <Switch name="shuffle" title="Shuffle question order" defaultChecked={initial?.shuffleQuestions}>Each student gets the questions in a different order.</Switch>
             {!practice && <Switch name="hold" title="Hide scores until I release them" defaultChecked={initial?.holdResults}>Nobody sees a score until you have marked everyone.</Switch>}
             {!practice && <Switch name="focus" title="Record when students leave the page" defaultChecked={initial?.trackFocus}>You see how often and for how long. It never changes a score.</Switch>}
@@ -417,14 +488,22 @@ export function Composer({ kind, close, id, initial, first }: {
               <label>Points<input name={"points" + q.id} type="number" min="1" max="100" required value={q.points} onChange={(e) => patch(q.id, { points: Number(e.target.value) })} /></label>
               <label>Difficulty<select value={q.difficulty} onChange={(e) => patch(q.id, { difficulty: e.target.value })}><option value="foundation">Foundation</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option></select></label>
             </div>
-            <label>Prompt<textarea name={"prompt" + q.id} maxLength={5000} required value={q.questionText} onChange={(e) => patch(q.id, { questionText: e.target.value })} /></label>
+            <label>Prompt<textarea name={"prompt" + q.id} maxLength={5000} required value={q.questionText} onChange={(e) => patch(q.id, { questionText: e.target.value })} /><small>Write formulas between dollar signs, such as $x^2 + 1$ or $\frac{"{a}{b}"}$.</small></label>
+            {hasFormula(q.questionText) && <p className="question-preview"><span><Rich>{q.questionText}</Rich></span></p>}
+            {upgraded && <PictureField q={q} patch={(changes) => patch(q.id, changes)} />}
             {(q.type === "mcq" || q.type === "multiple") && <Choices q={q} patch={(changes) => patch(q.id, changes)} />}
             {q.type === "exact" && <label>Accepted answer<input required maxLength={200} value={q.exactAnswer} onChange={(e) => patch(q.id, { exactAnswer: e.target.value })} /><small>Ignores letter case and surrounding spaces.</small></label>}
+            {q.type === "number" && <div className="split">
+              <label>Right answer<input type="number" step="any" required value={q.numberAnswer} onChange={(e) => patch(q.id, { numberAnswer: e.target.value })} /></label>
+              <label>Allowed margin (optional)<input type="number" step="any" min="0" value={q.tolerance} onChange={(e) => patch(q.id, { tolerance: e.target.value })} /><small>With 9.81 and a margin of 0.05, anything from 9.76 to 9.86 is right.</small></label>
+            </div>}
+            {(q.type === "matching" || q.type === "ordering") && <Lists q={q} patch={(changes) => patch(q.id, changes)} />}
             {q.type === "coding" && <CodeQuestion q={q} patch={(changes) => patch(q.id, changes)} />}
             <div className="split">
               <label>Category (optional)<input maxLength={120} value={q.category} onChange={(e) => patch(q.id, { category: e.target.value })} /></label>
-              {["mcq", "multiple", "exact"].includes(q.type) && <label>Wrong-answer penalty<input type="number" min="0" max={q.points} required value={q.penalty} onChange={(e) => patch(q.id, { penalty: Number(e.target.value) })} /></label>}
+              {isAutomatic(q.type) && <label>Wrong-answer penalty<input type="number" min="0" max={q.points} required value={q.penalty} onChange={(e) => patch(q.id, { penalty: Number(e.target.value) })} /></label>}
             </div>
+            {(q.type === "matching" || q.type === "ordering") && <label>Scoring<select value={q.scoring} onChange={(e) => patch(q.id, { scoring: e.target.value })}><option value="exact">Everything must be right</option><option value="partial">Marks for each one in the right place</option></select></label>}
             {q.type === "multiple" && <label>Scoring<select value={q.scoring} onChange={(e) => patch(q.id, { scoring: e.target.value })}><option value="exact">All correct options required</option><option value="partial">Partial credit for correct selections only</option></select></label>}
             {upgraded && marksByHand(q.type) && <GuideEditor parts={q.guide} points={q.points} change={(guide) => patch(q.id, { guide })} />}
             <div className="tools">
@@ -437,7 +516,7 @@ export function Composer({ kind, close, id, initial, first }: {
                 <strong>{q.questionText || "Your prompt will appear here"}</strong>
                 {["multiple", "mcq"].includes(q.type) ? <ul>{q.options.map((value, index) => <li key={index}>{value || "Option " + (index + 1)}</li>)}</ul>
                   : q.type === "coding" && q.language ? <><pre>{q.starter || "An empty editor"}</pre><small>{languages[q.language]}, {q.tests.filter((test) => !test.hidden).length} sample tests, {q.tests.filter((test) => test.hidden).length} hidden</small></>
-                    : <small>{q.type === "exact" ? "Short answer" : "Written response"}</small>}
+                    : <small>{quick.find((item) => item.type === q.type)!.name}</small>}
               </div>
             )}
           </section>

@@ -1,14 +1,17 @@
-import { useState } from "react";
-import { Camera, ClipboardList, Download, Pencil, Trash2 } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { Camera, ClipboardList, Download, MessageSquareText, Pencil, Trash2, Users } from "lucide-react";
 import { api, useData, when, because } from "./api";
 import { Audience, localDate } from "./Composer";
 import { Discussion } from "./Discussion";
 import { useFeatures } from "./features";
 import { fileOrPhoto } from "./Library";
 import { Avatar } from "./photos";
+import { canAnnotate } from "./files";
+import { GroupEditor, MyGroup } from "./Activities";
 import { audience, isPicture, Records, sharedWith, useLimit } from "./records";
 import type { Row } from "./records";
-import { Chips, Section, Stat, Switch, until, useNow } from "./ui";
+import { Chips, Loading, Section, Stat, Switch, until, useNow } from "./ui";
+const Annotate = lazy(() => import("./Annotate"));
 
 const kinds: Record<string, string> = { homework: "Homework", project: "Project", lab: "Lab work", reading: "Reading" };
 
@@ -92,7 +95,12 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
   const submissions = useData<Row[]>("task-submissions");
   const classes = useData<Row[]>(teacher ? "classes" : "");
   const [filter, choose] = useState("all");
-  const worksFor = (task: Row) => submissions.data?.filter((s) => s.taskId === task.id) ?? [];
+  const [reading, read] = useState<Row>();
+  const [grouping, group] = useState<Row>();
+  // Graded work from long ago is fetched for one assignment at a time.
+  const [earlier, keep] = useState<Record<string, Row[]>>({});
+  const showAll = async (task: Row) => { const rows = await api<Row[]>("task-submissions?taskId=" + task.id).catch(() => null); if (rows) keep((current) => ({ ...current, [task.id]: rows })); };
+  const worksFor = (task: Row) => earlier[task.id] ?? submissions.data?.filter((s) => s.taskId === task.id) ?? [];
   const late = (task: Row, work: Row) => Date.parse(work.submitted) > Date.parse(task.deadline);
   function state(task: Row) {
     const work = worksFor(task), closed = Date.parse(task.deadline) <= now;
@@ -103,9 +111,11 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
   const states = teacher ? ["Open", "To grade", "Closed"] : ["To do", "Handed in", "Graded", "Missed"];
   /** Everyone expected to hand in, known only for work set to particular classes. */
   const expected = (task: Row) => (task.classIds?.length ? (classes.data ?? []).filter((c) => task.classIds.includes(c.id)).flatMap((c) => c.students as Row[]) : []);
-  return (
-    <Records
-      path="tasks" noun="assignment" Icon={ClipboardList} teacher={teacher} refresh={submissions.reload}
+  return (<>
+    {reading && <Suspense fallback={<Loading />}><Annotate work={reading} teacher={teacher && !reading.locked} back={() => { read(undefined); submissions.reload(); }} /></Suspense>}
+    {grouping && <GroupEditor task={grouping} students={expected(grouping)} close={() => { group(undefined); submissions.reload(); }} />}
+    <div hidden={Boolean(reading)}><Records
+      paged path="tasks" noun="assignment" Icon={ClipboardList} teacher={teacher} refresh={submissions.reload}
       empty={teacher ? "Set an assignment to collect work from a class." : "Coursework from your teachers will appear here."}
       text={(row) => [row.title, row.description, row.filename, row.author, kinds[row.kind]].join(" ")}
       form={(row) => <TaskForm row={row} limit={limit} />}
@@ -133,7 +143,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
         {rows.map((task) => {
           const due = Date.parse(task.deadline), closed = due <= now;
           const work = worksFor(task), current = state(task), members = expected(task);
-          const done = new Set(work.map((s) => s.email.toLowerCase()));
+          const done = new Set(work.flatMap((s) => [s.email, ...(s.members ?? [])]).map((email: string) => email.toLowerCase()));
           const waiting = members.filter((m) => !done.has(m.email.toLowerCase()));
           return (
             <article className="panel stack" key={task.id}>
@@ -141,6 +151,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
                 <div><span className="subject">{kinds[task.kind]}, {task.maximum} {task.maximum === 1 ? "mark" : "marks"}</span><h2>{task.title}</h2></div>
                 <span className={"pill" + (current === "Missed" ? " danger" : current === "Graded" ? " good" : "")}>{current}</span>
                 {teacher && !task.locked && <span className="editor-tools">
+                  {upgraded && members.length > 1 && <button className="icon-button" title="Project groups" aria-label={"Project groups for " + task.title} onClick={() => group(task)}><Users aria-hidden="true" /></button>}
                   {upgraded && <button className="icon-button" aria-label={"Edit " + task.title} onClick={() => edit(task)}><Pencil aria-hidden="true" /></button>}
                   {!work.length && <button className="icon-button" aria-label={"Delete " + task.title} onClick={() => remove(task, "Delete this assignment for everyone?")}><Trash2 aria-hidden="true" /></button>}
                 </span>}
@@ -153,17 +164,20 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
                 <progress aria-label="Students who have handed in" max={members.length} value={members.length - waiting.length} />
                 {waiting.length ? <details><summary>{members.length - waiting.length} of {members.length} handed in, waiting for {waiting.length}</summary><ul className="people">{waiting.map((m) => <li className="person" key={m.email}><Avatar email={m.email} name={m.name} size={28} /><span>{m.name ?? m.email}</span></li>)}</ul></details> : <small>Everyone has handed in.</small>}
               </>}
+              {!teacher && upgraded && task.kind === "project" && <MyGroup task={task} />}
+              {teacher && !earlier[task.id] && now - due > 100 * 864e5 && <div><button onClick={() => void showAll(task)}>Show all hand-ins</button></div>}
               {work.map((s) => (
                 <div className="submission" key={s.id}>
                   <div className="row">
-                    <span className="person">{teacher && <Avatar email={s.email} name={s.name} />}<span>{teacher && <strong>{s.name || s.email}</strong>}<a href={"/api/task-submissions/" + s.id + "/download"} download><Download aria-hidden="true" />{s.filename}</a></span></span>
+                    <span className="person">{teacher && <Avatar email={s.email} name={s.name} />}<span>{(teacher || s.team) && <strong>{s.name || s.email}{s.team && ", " + s.team}</strong>}<a href={"/api/task-submissions/" + s.id + "/download"} download><Download aria-hidden="true" />{s.filename}</a></span></span>
                     <small>{when(s.submitted)}</small>
                     {late(task, s) && <span className="pill warning">Late</span>}
                     {s.score != null && <strong className="pill good">{s.score} / {s.maximum}</strong>}
                   </div>
                   {picture("task-submissions", s)}
+                  {upgraded && canAnnotate(s.filename) && (teacher ? true : s.comments > 0) && <div><button onClick={() => { read({ ...s, locked: task.locked }); window.scrollTo({ top: 0 }); }}><MessageSquareText aria-hidden="true" />{teacher && !task.locked ? "Open and comment" : "See comments"}{s.comments > 0 && ` (${s.comments})`}</button></div>}
                   {!teacher && s.feedback && <p>{s.feedback}</p>}
-                  {teacher && upgraded && !task.locked && <Grade key={String(s.score) + s.feedback} work={s} maximum={task.maximum} saved={submissions.reload} />}
+                  {teacher && upgraded && !task.locked && <Grade key={String(s.score) + s.feedback} work={s} maximum={task.maximum} saved={() => { submissions.reload(); if (earlier[task.id]) void showAll(task); }} />}
                 </div>
               ))}
               {!teacher && (!closed || task.allowLate) && <HandIn task={task} limit={limit} again={work.length > 0} saved={submissions.reload} />}
@@ -172,6 +186,6 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
           );
         })}
       </>}
-    </Records>
-  );
+    </Records></div>
+  </>);
 }

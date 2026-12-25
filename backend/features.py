@@ -1,8 +1,10 @@
 """Additive "campus" schema: notifications, notebook, session details, password
 links, assessment policies, coursework grading, code questions, live interviews,
 photos, record owners, practice tests, retakes, the question bank, shared classes,
-timetables, leave, discussions, grade weights, reminders, phone alerts, dashboard layouts and the extra
-details of classes, notices, resources and notes.
+timetables, leave, discussions, grade weights, reminders, phone alerts, dashboard layouts,
+question pictures, random papers, re-checks, two-step sign-in, removal requests, check-ins,
+polls, project groups, comments on files, parents and the extra details of classes,
+notices, resources and notes.
 
 Every object here is a new table. Existing tables are never altered, so the
 previous release keeps working against an upgraded database and this release
@@ -12,7 +14,7 @@ import re
 
 from db import DatabaseUnavailable, check, engine
 
-VERSION = "2026-12-campus-v6"
+VERSION = "2026-12-campus-v7"
 PENDING = "This feature needs a database update. Ask your Iris administrator to apply it."
 
 _ready = False
@@ -351,6 +353,115 @@ def migrate(conn):
           id TINYINT PRIMARY KEY,
           private_key TEXT NOT NULL
         )""",
+        # A picture, and the answers to matching, ordering and number questions.
+        f"""CREATE TABLE IF NOT EXISTS question_extras (
+          question_id {question} PRIMARY KEY,
+          image MEDIUMBLOB,
+          answer_key JSON,
+          CONSTRAINT fk_question_extras FOREIGN KEY(question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS exam_draws (
+          exam_id {exam} PRIMARY KEY,
+          amount TINYINT UNSIGNED NOT NULL,
+          CONSTRAINT fk_exam_draws FOREIGN KEY(exam_id) REFERENCES exams(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS rechecks (
+          submission_id {result} PRIMARY KEY,
+          message VARCHAR(1000) NOT NULL,
+          reply VARCHAR(1000) NOT NULL DEFAULT '',
+          asked_at DATETIME NOT NULL,
+          answered_at DATETIME,
+          CONSTRAINT fk_rechecks FOREIGN KEY(submission_id) REFERENCES submissions(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS two_step (
+          user_id {user} PRIMARY KEY,
+          secret CHAR(32) NOT NULL,
+          confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+          last_step BIGINT NOT NULL DEFAULT 0,
+          backup_codes JSON NOT NULL,
+          CONSTRAINT fk_two_step FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS removal_requests (
+          user_id {user} PRIMARY KEY,
+          reason VARCHAR(500) NOT NULL,
+          asked_at DATETIME NOT NULL,
+          CONSTRAINT fk_removal_requests FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS checkins (
+          id CHAR(36) PRIMARY KEY,
+          class_id {group} NOT NULL,
+          date VARCHAR(10) NOT NULL,
+          period INT NOT NULL,
+          secret CHAR(64) NOT NULL,
+          closes_at BIGINT NOT NULL,
+          UNIQUE(class_id,date,period),
+          CONSTRAINT fk_checkins FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS checkin_marks (
+          checkin_id CHAR(36) NOT NULL,
+          user_id {user} NOT NULL,
+          at DATETIME NOT NULL,
+          PRIMARY KEY(checkin_id,user_id),
+          CONSTRAINT fk_checkin_marks FOREIGN KEY(checkin_id) REFERENCES checkins(id) ON DELETE CASCADE,
+          CONSTRAINT fk_checkin_people FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS polls (
+          id CHAR(36) PRIMARY KEY,
+          class_id {group} NOT NULL,
+          owner_id {user} NOT NULL,
+          question VARCHAR(300) NOT NULL,
+          choices JSON NOT NULL,
+          closed BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at DATETIME(6) NOT NULL,
+          INDEX polls_by_class (class_id,created_at),
+          CONSTRAINT fk_polls_class FOREIGN KEY(class_id) REFERENCES classes(id) ON DELETE CASCADE,
+          CONSTRAINT fk_polls_owner FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS poll_votes (
+          poll_id CHAR(36) NOT NULL,
+          user_id {user} NOT NULL,
+          choice TINYINT UNSIGNED NOT NULL,
+          PRIMARY KEY(poll_id,user_id),
+          CONSTRAINT fk_poll_votes FOREIGN KEY(poll_id) REFERENCES polls(id) ON DELETE CASCADE,
+          CONSTRAINT fk_poll_voters FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        # Members are kept by email, like class members, so they can be added before they register.
+        f"""CREATE TABLE IF NOT EXISTS project_groups (
+          task_id {task} NOT NULL,
+          email VARCHAR(254) NOT NULL,
+          name VARCHAR(80) NOT NULL,
+          PRIMARY KEY(task_id,email),
+          CONSTRAINT fk_project_groups FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS file_comments (
+          id CHAR(36) PRIMARY KEY,
+          submission_id {work} NOT NULL,
+          author_id {user} NOT NULL,
+          page SMALLINT UNSIGNED NOT NULL,
+          x FLOAT NOT NULL,
+          y FLOAT NOT NULL,
+          body VARCHAR(1000) NOT NULL,
+          created_at DATETIME(6) NOT NULL,
+          INDEX file_comments_order (submission_id,created_at),
+          CONSTRAINT fk_file_comments FOREIGN KEY(submission_id) REFERENCES task_submissions(id) ON DELETE CASCADE,
+          CONSTRAINT fk_file_comment_author FOREIGN KEY(author_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS family_links (
+          parent_id {user} NOT NULL,
+          student_id {user} NOT NULL,
+          PRIMARY KEY(parent_id,student_id),
+          CONSTRAINT fk_family_parent FOREIGN KEY(parent_id) REFERENCES users(id) ON DELETE CASCADE,
+          CONSTRAINT fk_family_student FOREIGN KEY(student_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        f"""CREATE TABLE IF NOT EXISTS family_invitations (
+          token_digest CHAR(64) PRIMARY KEY,
+          email VARCHAR(254) NOT NULL,
+          student_id {user} NOT NULL,
+          expires_at DATETIME NOT NULL,
+          UNIQUE(email,student_id),
+          CONSTRAINT fk_family_invitations FOREIGN KEY(student_id) REFERENCES users(id) ON DELETE CASCADE
+        )""",
+        "INSERT IGNORE INTO roles VALUES('parent','Parent or guardian')",
     ):
         conn.exec_driver_sql(statement)
     conn.exec_driver_sql("INSERT INTO schema_migrations(version) VALUES(%s)", (VERSION,))

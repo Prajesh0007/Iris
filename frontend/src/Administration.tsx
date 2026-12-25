@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ClipboardList, Copy, Database, KeyRound, LayoutGrid, LogOut, MailPlus, Megaphone, ShieldCheck, Users, Search } from "lucide-react";
+import { ClipboardList, Copy, Database, KeyRound, LayoutGrid, LogOut, LockKeyhole, MailPlus, Megaphone, ShieldCheck, Upload, Users, Search } from "lucide-react";
 import { api, useData, type User } from "./api";
 import { Columns } from "./charts";
+import { ImportPeople, Parents, Removals } from "./AdminTools";
+import { TwoStep } from "./Security";
 import { Avatar } from "./photos";
 import { Aperture, Loading, PasswordField, Stat } from "./ui";
 import "./administration.css";
 
-type Account = User & { approved: boolean; suspended: boolean };
+type Account = User & { approved: boolean; suspended: boolean; twoStep: number };
 type Accounts = { accounts: Account[]; total: number; counts: Record<"total" | "teachers" | "students" | "pending" | "suspended", number> };
 type Invitation = { id: string; email: string; status: "Pending" | "Accepted" | "Revoked" | "Expired"; expires_at: string };
 type Audit = { id: string; actor: string; target_email: string; action: string; created_at: string };
-type Action = "approve" | "suspend" | "restore" | "promote_teacher" | "demote_student";
-const actionLabels: Record<Action, string> = { approve: "Approve", suspend: "Suspend", restore: "Restore", promote_teacher: "Make teacher", demote_student: "Make student" };
-const sections = { Overview: LayoutGrid, Accounts: Users, Invitations: MailPlus, Announcements: Megaphone, "Activity log": ClipboardList };
+type Action = "approve" | "suspend" | "restore" | "promote_teacher" | "demote_student" | "two_step_off";
+const actionLabels: Record<Action, string> = { approve: "Approve", suspend: "Suspend", restore: "Restore", promote_teacher: "Make teacher", demote_student: "Make student", two_step_off: "Turn off two-step" };
+const sections = { Overview: LayoutGrid, Accounts: Users, Invitations: MailPlus, Announcements: Megaphone, "Activity log": ClipboardList, Security: LockKeyhole };
 type Section = keyof typeof sections;
 const about: Record<Section, string> = {
   Overview: "How Iris is being used, and whether it is up to date.",
@@ -21,8 +23,9 @@ const about: Record<Section, string> = {
   Invitations: "Invite verified educators to create a teacher account.",
   Announcements: "Send a notification to everyone, or only to students or teachers.",
   "Activity log": "The latest administration actions.",
+  Security: "Protect your administrator account.",
 };
-const states = { all: "Everyone", pending: "Awaiting approval", student: "Students", teacher: "Teachers", suspended: "Suspended" };
+const states = { all: "Everyone", pending: "Awaiting approval", student: "Students", teacher: "Teachers", parent: "Parents", suspended: "Suspended" };
 type State = keyof typeof states;
 type Summary = { counts: Record<"students" | "teachers" | "pending" | "classes" | "assessments" | "signedIn", number>; submissions: { day: string; total: number }[]; upgraded: boolean };
 
@@ -101,6 +104,9 @@ export default function Administration({ user, signOut }: { user: User; signOut:
   const [notice, setNotice] = useState("");
   const [link, setLink] = useState("");
   const [confirmation, setConfirmation] = useState<{ account: Account; action: Action }>();
+  const [chosen, choose] = useState<string[]>([]);
+  const [importing, showImport] = useState(false);
+  const [family, showFamily] = useState<Account>();
   const confirmButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (confirmation) confirmButton.current?.focus(); }, [confirmation]);
   const accounts = useData<Accounts>(section === "Accounts" ? `admin/accounts?search=${encodeURIComponent(query)}&page=${page}&state=${state}` : "");
@@ -135,6 +141,14 @@ export default function Administration({ user, signOut }: { user: User; signOut:
     void perform(async () => {
       const { papers, items } = await api<{ papers: number; items: number }>(`admin/accounts/${account.id}/handover`, { email });
       setNotice(`${email} now looks after ${papers} exams and interviews and ${items} other items.`);
+    });
+  }
+
+  function changeMany(action: "approve" | "suspend") {
+    if (!window.confirm(`${actionLabels[action]} ${chosen.length} ${chosen.length === 1 ? "account" : "accounts"}?`)) return;
+    void perform(async () => {
+      const { changed } = await api<{ changed: number }>("admin/accounts/bulk", { ids: chosen, action });
+      setNotice(`${changed} ${changed === 1 ? "account" : "accounts"} updated.`); choose([]); accounts.reload();
     });
   }
 
@@ -195,6 +209,10 @@ export default function Administration({ user, signOut }: { user: User; signOut:
           <small>Shown once. It works once, for 24 hours, and only with this person’s email address. Check who is asking before you send it.</small>
         </div>
       </section>}
+      {section === "Security" && <TwoStep urge />}
+      {section === "Accounts" && <Removals changed={accounts.reload} />}
+      {importing && <ImportPeople close={() => showImport(false)} done={accounts.reload} />}
+      {family && <Parents student={family} close={() => showFamily(undefined)} />}
       {section === "Accounts" && <>
         {accounts.data && <div className="admin-metrics" aria-label="Account totals">
           {([ ["total", "All accounts"], ["teachers", "Approved teachers"], ["students", "Approved students"], ["pending", "Awaiting approval"], ["suspended", "Suspended"] ] as const).map(([key, label]) => (
@@ -207,9 +225,10 @@ export default function Administration({ user, signOut }: { user: User; signOut:
               <Search size={18} aria-hidden="true" />
               <input name="search" type="search" aria-label="Search accounts" placeholder="Search by name or email…" autoComplete="off" spellCheck={false} value={search} onChange={(e) => setSearch(e.target.value)} maxLength={200} />
             </label>
-            <select aria-label="Show accounts" value={state} onChange={(e) => { setState(e.target.value as State); setPage(1); }}>{Object.entries(states).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
+            <select aria-label="Show accounts" value={state} onChange={(e) => { setState(e.target.value as State); setPage(1); choose([]); }}>{Object.entries(states).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
             <button type="submit">Search</button>
             <button type="button" className="primary" onClick={() => changeSection("Invitations")}><MailPlus size={18} aria-hidden="true" />Invite teacher</button>
+            <button type="button" onClick={() => showImport(true)}><Upload size={18} aria-hidden="true" />Import people</button>
           </form>
           {accounts.error && <p role="alert">{accounts.error} <button onClick={accounts.reload}>Retry</button></p>}
           {!accounts.data && !accounts.error && <p role="status">Loading accounts…</p>}
@@ -222,15 +241,22 @@ export default function Administration({ user, signOut }: { user: User; signOut:
             <button disabled={busy} onClick={() => setConfirmation(undefined)}>Cancel</button>
           </div>}
           {accounts.data && <>
+            {chosen.length > 0 && <div className="admin-confirm" role="group" aria-label="Change the selected accounts">
+              <p><strong>{chosen.length} selected</strong></p>
+              <button className="primary" disabled={busy} onClick={() => changeMany("approve")}>Approve selected</button>
+              <button disabled={busy} onClick={() => changeMany("suspend")}>Suspend selected</button>
+              <button disabled={busy} onClick={() => choose([])}>Clear</button>
+            </div>}
             <div className="table-wrap">
               <table>
-                <thead><tr><th scope="col">Name / email</th><th scope="col">Role</th><th scope="col">Access</th><th scope="col">Actions</th></tr></thead>
+                <thead><tr><th scope="col"><input type="checkbox" aria-label="Select everyone on this page" checked={accounts.data.accounts.some((a) => a.role !== "admin") && accounts.data.accounts.every((a) => a.role === "admin" || chosen.includes(a.id))} onChange={(e) => choose(e.target.checked ? accounts.data!.accounts.filter((a) => a.role !== "admin").map((a) => a.id) : [])} /></th><th scope="col">Name / email</th><th scope="col">Role</th><th scope="col">Access</th><th scope="col">Actions</th></tr></thead>
                 <tbody>{accounts.data.accounts.map((account) => {
                   const actions: Action[] = account.suspended ? ["restore"] : [
                     ...(!account.approved ? ["approve" as const] : []),
-                    account.role === "student" ? "promote_teacher" : "demote_student", "suspend",
+                    ...(account.role === "parent" ? [] : [account.role === "student" ? "promote_teacher" as const : "demote_student" as const]), "suspend",
                   ];
                   return <tr key={account.id}>
+                    <td data-label="Select">{account.role !== "admin" && <input type="checkbox" aria-label={"Select " + account.name} checked={chosen.includes(account.id)} onChange={(e) => choose(e.target.checked ? [...chosen, account.id] : chosen.filter((id) => id !== account.id))} />}</td>
                     <td data-label="Account"><span className="person"><Avatar email={account.email} name={account.name} /><span><strong>{account.name}</strong><small>{account.email}</small></span></span></td>
                     <td data-label="Role" className="admin-role">{account.role}</td>
                     <td data-label="Access"><Status value={account.suspended ? "Suspended" : account.approved ? "Active" : "Pending"} /></td>
@@ -239,6 +265,8 @@ export default function Administration({ user, signOut }: { user: User; signOut:
                         <button key={action} disabled={busy} className={action === "approve" ? "primary" : undefined} onClick={() => accountAction(account, action)} aria-label={`${actionLabels[action]} ${account.name}`}>{actionLabels[action]}</button>
                       ))}
                       {account.role !== "admin" && !account.suspended && <button disabled={busy} onClick={() => issueReset(account)} aria-label={`Create password link for ${account.name}`}><KeyRound aria-hidden="true" />Password link</button>}
+                      {account.role === "student" && !account.suspended && <button disabled={busy} onClick={() => showFamily(account)} aria-label={`Parents of ${account.name}`}>Parents</button>}
+                      {Boolean(account.twoStep) && <button disabled={busy} onClick={() => accountAction(account, "two_step_off")} aria-label={`Turn off two-step for ${account.name}`}>Turn off two-step</button>}
                       {account.role === "teacher" && <button disabled={busy} onClick={() => handOver(account)} aria-label={`Hand over ${account.name}’s work`}>Hand over work</button>}
                     </div></td>
                   </tr>;
@@ -246,7 +274,7 @@ export default function Administration({ user, signOut }: { user: User; signOut:
               </table>
             </div>
             {!accounts.data.accounts.length && <p className="admin-empty">No accounts match your search.</p>}
-            <div className="admin-paging"><small>Page {page} · {accounts.data.total} accounts</small><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><button disabled={page * 50 >= accounts.data.total} onClick={() => setPage(page + 1)}>Next</button></div>
+            <div className="admin-paging"><small>Page {page} · {accounts.data.total} accounts</small><button disabled={page === 1} onClick={() => { setPage(page - 1); choose([]); }}>Previous</button><button disabled={page * 50 >= accounts.data.total} onClick={() => { setPage(page + 1); choose([]); }}>Next</button></div>
           </>}
         </section>
       </>}

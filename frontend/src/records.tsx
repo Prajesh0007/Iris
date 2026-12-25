@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { ArrowLeft, Plus, RefreshCw, Search } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { api, useData, because } from "./api";
+import { api, useData, usePaged, because } from "./api";
 import { Empty, Loading } from "./ui";
 
 export type Row = Record<string, any>;
@@ -25,7 +25,7 @@ export const sharedWith = (row: Row) => (row.audience?.length ? "For " + row.aud
 export const isPicture = (name?: string | null) => /\.(jpe?g|png|gif|webp)$/i.test(name ?? "");
 
 /** Search, refresh, an optional add form and the records, shared by every list page. */
-export function Records({ path, noun, Icon, teacher, form, body, text, children, extra, filters, keep, refresh, empty, loaded }: {
+export function Records({ path, noun, Icon, teacher, form, body, text, children, extra, filters, keep, refresh, empty, loaded, paged }: {
   path: string;
   noun: string;
   Icon: LucideIcon;
@@ -41,9 +41,11 @@ export function Records({ path, noun, Icon, teacher, form, body, text, children,
   refresh?: () => void;
   empty: string;
   loaded?: (rows: Row[]) => void;
+  /** The server sends older records page by page. */
+  paged?: boolean;
 }) {
-  const { data, error, reload } = useData<Row[]>(path);
   const [query, search] = useState("");
+  const { data, error, reload, more, busy: turning } = usePaged<Row & { id: string }>(path, query, paged ? 30 : Infinity);
   const [open, show] = useState<Row | "new">();
   const [failure, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -92,6 +94,7 @@ export function Records({ path, noun, Icon, teacher, form, body, text, children,
       {data?.length === 0 && <Empty Icon={Icon} title={"No " + plural + " yet"}>{empty}</Empty>}
       {data && data.length > 0 && rows?.length === 0 && <p>{term ? `No ${plural} match “${query}”.` : `No ${plural} here.`}</p>}
       {rows && rows.length > 0 && children(rows, { remove, reload, edit: (row) => { show(row); fail(""); window.scrollTo({ top: 0 }); } })}
+      {more && <div><button disabled={turning} onClick={() => void more()}>{turning ? "Loading…" : "Show older"}</button></div>}
     </div>
   );
 }

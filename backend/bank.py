@@ -17,7 +17,16 @@ LIMIT = 2000
 def questions(user: Teacher, db: DB):
     features.require(db)
     rows = db.all("SELECT id,subject,data FROM question_bank WHERE owner_id=%s ORDER BY created_at DESC,id", user["id"])
-    return [{**parse(row["data"]), "id": row["id"], "subject": row["subject"]} for row in rows]
+    # Pictures are fetched with the one question that is added to a paper.
+    return [{**(data := parse(row["data"])), "image": None, "hasImage": bool(data.get("image")), "id": row["id"], "subject": row["subject"]} for row in rows]
+
+
+@router.get("/{key}")
+def question(key: str, user: Teacher, db: DB):
+    features.require(db)
+    row = db.one("SELECT data FROM question_bank WHERE id=%s AND owner_id=%s", key, user["id"])
+    check(row, 404, "Question not found.")
+    return parse(row["data"])
 
 
 class Selection(Model):

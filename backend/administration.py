@@ -73,7 +73,24 @@ class AcceptInvite(Invite):
 
 
 class AccountChange(Model):
-    action: Literal["approve", "suspend", "restore", "promote_teacher", "demote_student"]
+    action: Literal["approve", "suspend", "restore", "promote_teacher", "demote_student", "two_step_off"]
+
+
+class BulkChange(Model):
+    ids: list[str] = Field(min_length=1, max_length=50)
+    action: Literal["approve", "suspend", "restore"]
+
+
+class Person(Model):
+    name: Title
+    email: Email
+    role: Literal["student", "teacher"] = "student"
+
+
+class People(Model):
+    # Hashing nothing and sending nothing keeps this quick. Longer files are sent in parts.
+    people: list[Person] = Field(min_length=1, max_length=100)
+    classId: Title | None = None
 
 
 class InitialAdmin(Model):
@@ -114,19 +131,21 @@ ACCOUNT_STATES = {
     "suspended": " AND suspended",
     "student": " AND role='student'",
     "teacher": " AND role='teacher'",
+    "parent": " AND role='parent'",
 }
 
 
 @router.get("/admin/accounts")
 def accounts(
     user: Admin, db: DB, search: str = "", page: int = 1,
-    state: Literal["all", "pending", "suspended", "student", "teacher"] = "all",
+    state: Literal["all", "pending", "suspended", "student", "teacher", "parent"] = "all",
 ):
     check(1 <= page <= 10000 and len(search) <= 200, 400, "Invalid search.")
     term = "%" + search.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
     condition = " WHERE (LOWER(name) LIKE %s ESCAPE '!' OR LOWER(email) LIKE %s ESCAPE '!')" + ACCOUNT_STATES[state]
     total = db.one("SELECT COUNT(*) total FROM users" + condition, term, term)["total"]
-    rows = db.all("SELECT id,name,email,role,approved,suspended,created_at FROM users" + condition + " ORDER BY created_at DESC,id LIMIT 50 OFFSET %s", term, term, (page-1)*50)
+    two_step = ",EXISTS(SELECT 1 FROM two_step t WHERE t.user_id=users.id AND t.confirmed) twoStep" if features.ready(db) else ",0 twoStep"
+    rows = db.all(f"SELECT id,name,email,role,approved,suspended,created_at{two_step} FROM users" + condition + " ORDER BY created_at DESC,id LIMIT 50 OFFSET %s", term, term, (page-1)*50)
     counts = db.one("""SELECT COUNT(*) total,
         COALESCE(SUM(role='teacher' AND approved AND NOT suspended),0) teachers,
         COALESCE(SUM(role='student' AND approved AND NOT suspended),0) students,
@@ -199,6 +218,48 @@ def accept(data: AcceptInvite, request: Request, db: DB):
     return {"pending": True}
 
 
+@router.post("/admin/accounts/bulk")
+def change_many(data: BulkChange, user: Admin, db: DB):
+    """Accounts that are already in the wanted state, or that nobody may change, are left alone."""
+    state = {"approve": "NOT approved AND NOT suspended", "suspend": "NOT suspended", "restore": "suspended"}[data.action]
+    ids = list(dict.fromkeys(data.ids))
+    marks = ",".join(["%s"] * len(ids))
+    # A removed identity keeps its row for the marks and is never opened again.
+    rows = db.all(f"SELECT id,email FROM users WHERE id IN ({marks}) AND role<>'admin' AND email NOT LIKE '%%@removed.invalid' AND {state} ORDER BY id FOR UPDATE", *ids)
+    change = {"approve": "approved=TRUE", "suspend": "suspended=TRUE", "restore": "suspended=FALSE"}[data.action]
+    for row in rows:
+        db.run(f"UPDATE users SET {change} WHERE id=%s", row["id"])
+        db.run("DELETE FROM sessions WHERE user_id=%s", row["id"])
+        audit(db, user, row["email"], data.action)
+    return {"changed": len(rows)}
+
+
+@router.post("/admin/import", status_code=201)
+def import_people(data: People, user: Admin, db: DB):
+    """Create approved accounts from a list. Each person gets a link that works once to choose a password."""
+    features.require(db)
+    group = data.classId and db.one("SELECT id FROM classes WHERE id=%s FOR UPDATE", data.classId)
+    check(not data.classId or group, 400, "Unknown class")
+    people = {person.email: person for person in data.people}
+    marks = ",".join(["%s"] * len(people))
+    taken = {row["email"].lower() for row in db.all(f"SELECT email FROM users WHERE email IN ({marks})", *people)}
+    created = []
+    for email, person in people.items():
+        if email not in taken:
+            key = uid()
+            db.run("INSERT INTO users(id,name,email,password_hash,role,approved) VALUES(%s,%s,%s,'',%s,TRUE)", key, person.name, email, person.role)
+            audit(db, user, email, "account_imported")
+            created.append({"name": person.name, "email": email, "role": person.role, "token": new_reset_token(db, key, 168)})
+        if group and person.role == "student":
+            db.run("INSERT IGNORE INTO class_members(class_id,email) VALUES(%s,%s)", group["id"], email)
+    return {"created": created, "skipped": sorted(taken)}
+
+
+@router.get("/admin/classes")
+def class_names(user: Admin, db: DB):
+    return db.all("SELECT id,name FROM classes ORDER BY name")
+
+
 @router.post("/admin/accounts/{key}", status_code=204)
 def change_account(key: str, data: AccountChange, user: Admin, db: DB):
     target = db.one("SELECT email,role,approved,suspended FROM users WHERE id=%s FOR UPDATE", key)
@@ -213,9 +274,15 @@ def change_account(key: str, data: AccountChange, user: Admin, db: DB):
         db.run("UPDATE users SET suspended=TRUE WHERE id=%s", key)
     elif action == "restore":
         check(target["suspended"], 409, "Account is not suspended.")
+        check(not target["email"].endswith("@removed.invalid"), 409, "This person’s identity was removed, so the account can’t be opened again.")
         db.run("UPDATE users SET suspended=FALSE WHERE id=%s", key)
+    elif action == "two_step_off":
+        # For someone who lost their phone and their backup codes. Check who is asking first.
+        features.require(db)
+        check(db.run("DELETE FROM two_step WHERE user_id=%s AND confirmed", key).rowcount, 409, "This account doesn’t use two-step sign-in.")
     else:
         check(not target["suspended"], 409, "Restore this account before changing its role.")
+        check(target["role"] in ("student", "teacher"), 409, "A parent account can’t become a student or teacher.")
         new_role = "teacher" if action == "promote_teacher" else "student"
         check(target["role"] != new_role, 409, "This role is already assigned.")
         db.run("UPDATE users SET role=%s,approved=TRUE WHERE id=%s", new_role, key)

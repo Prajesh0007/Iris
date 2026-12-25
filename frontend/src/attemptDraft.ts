@@ -19,7 +19,7 @@ function usableAnswer(value: unknown): value is Answer {
   return (
     typeof value === "string" ||
     (typeof value === "number" && Number.isInteger(value)) ||
-    (Array.isArray(value) && value.length <= 6 && value.every(Number.isInteger))
+    (Array.isArray(value) && value.length <= 8 && value.every(Number.isInteger))
   );
 }
 

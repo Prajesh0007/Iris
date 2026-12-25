@@ -4,7 +4,7 @@ import { api, because, useData } from "./api";
 import { peopleTemplate, readPeople } from "./importQuestions";
 import type { Person } from "./importQuestions";
 import type { Row } from "./records";
-import { Loading, Modal } from "./ui";
+import { Hold, Loading, Modal } from "./ui";
 
 const linkTo = (kind: string, token: string) => { const url = new URL("/", location.origin); url.hash = `${kind}=${token}`; return url.toString(); };
 const cell = (text: string) => `"${(/^\s*[=+\-@]/.test(text) ? "'" + text : text).replace(/"/g, '""')}"`;
@@ -77,7 +77,7 @@ export function Parents({ student, close }: { student: Row; close: () => void })
       {(error || failure) && <div role="alert">{error || failure}</div>}
       {!data && !error && <Loading />}
       {data && <ul className="plain-list">
-        {data.parents.map((p) => <li key={p.id}><span><strong>{p.name}</strong><small>{p.email}</small></span><button disabled={busy} aria-label={"Remove " + p.name} onClick={() => { if (confirm(`Stop ${p.name} seeing this student’s records?`)) void run(async () => { await api(`${path}/${p.id}/remove`, {}); say("Removed."); }); }}>Remove</button></li>)}
+        {data.parents.map((p) => <li key={p.id}><span><strong>{p.name}</strong><small>{p.email}</small></span><Hold disabled={busy} hint="Hold to remove" aria-label={"Remove " + p.name} ask={`Stop ${p.name} seeing this student’s records?`} act={() => run(async () => { await api(`${path}/${p.id}/remove`, {}); say("Removed."); })}>Remove</Hold></li>)}
         {data.invited.map((email) => <li key={email}><span><strong>{email}</strong><small>Invited, not registered yet</small></span></li>)}
       </ul>}
       <form className="stack" onSubmit={(event) => {
@@ -120,7 +120,7 @@ export function Removals({ changed }: { changed: () => void }) {
       <ul className="plain-list">{data.map((person) => (
         <li key={person.id}><span><strong>{person.name}</strong><small>{person.email}, {person.role}{person.reason && `. “${person.reason}”`}</small>{person.ownsWork && <small>Hand over this teacher’s work first.</small>}</span>
           <button disabled={busy} onClick={() => void answer(person.id, "decline")}>Decline</button>
-          <button className="danger" disabled={busy || person.ownsWork} onClick={() => { if (confirm(`Remove ${person.name} for good? This can’t be undone.`)) void answer(person.id, "approve"); }}>Remove for good</button>
+          <Hold className="danger" time={2000} hint="Hold to remove for good" disabled={busy || person.ownsWork} ask={`Remove ${person.name} for good? This can’t be undone.`} act={() => answer(person.id, "approve")}>Remove for good</Hold>
         </li>
       ))}</ul>
     </section>

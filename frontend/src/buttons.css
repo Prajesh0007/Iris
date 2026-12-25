@@ -1,0 +1,67 @@
+/* Buttons stand on a lip that closes when pressed, like a key.
+   They never move themselves: a button that slides from under the pointer flickers at its edge and can lose the click.
+   Lists, menus and text links stay flat until they are chosen. */
+:root {
+  --lip: color-mix(in srgb, var(--edge) 72%, var(--quiet));
+  --shine: rgb(255 255 255 / .95);
+  --drop: 0 10px 18px -10px rgb(52 78 160 / .42);
+}
+:root[data-theme="dark"] { --lip: #10162a; --shine: rgb(255 255 255 / .13); --drop: 0 12px 20px -10px rgb(0 0 0 / .7); }
+@media (prefers-color-scheme: dark) { :root[data-theme="system"] { --lip: #10162a; --shine: rgb(255 255 255 / .13); --drop: 0 12px 20px -10px rgb(0 0 0 / .7); } }
+
+button, .button {
+  --face: var(--surface);
+  border-radius: 15px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--face), #fff 7%), color-mix(in srgb, var(--face), var(--accent) 5%));
+  box-shadow: inset 0 1px 0 var(--shine), 0 3px 0 var(--lip), var(--drop);
+  transition: box-shadow .14s cubic-bezier(.2, .8, .3, 1), border-color .16s, background-color .16s, color .16s;
+}
+:is(button, .button):hover:not(:disabled) { translate: none; box-shadow: inset 0 1px 0 var(--shine), 0 4px 0 var(--lip), 0 16px 24px -12px rgb(52 78 160 / .5); }
+:is(button, .button):active:not(:disabled) { scale: 1; translate: none; box-shadow: inset 0 3px 7px rgb(31 42 72 / .24), 0 1px 0 var(--lip); }
+button:disabled { box-shadow: inset 0 1px 0 var(--shine), 0 2px 0 var(--lip); }
+button[aria-pressed="true"] { --face: var(--accent-wash); border-color: var(--accent); box-shadow: inset 0 2px 5px color-mix(in srgb, var(--accent) 30%, transparent), 0 1px 0 var(--lip); color: var(--accent-ink); }
+
+:is(button, .button).primary, .guide-close .button {
+  --face: var(--action); --lip: color-mix(in srgb, var(--action-strong), #101c3a 32%); --shine: rgb(255 255 255 / .38);
+  position: relative; overflow: hidden; border-color: transparent; color: var(--on-action);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--action), #fff 13%), var(--action) 55%, var(--action-strong));
+  box-shadow: inset 0 1px 0 var(--shine), 0 3px 0 var(--lip), 0 14px 24px -12px var(--action);
+}
+:is(button, .button).primary:hover:not(:disabled), .guide-close .button:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--action), #fff 18%), var(--action) 60%, var(--action-strong)); box-shadow: inset 0 1px 0 var(--shine), 0 4px 0 var(--lip), 0 20px 30px -14px var(--action); }
+/* One sweep of light when the pointer arrives. */
+:is(button, .button).primary::before { content: ""; position: absolute; inset: 0 auto 0 -60%; width: 42%; background: linear-gradient(100deg, transparent, rgb(255 255 255 / .34), transparent); transform: skewX(-18deg); pointer-events: none; }
+:is(button, .button).primary:hover:not(:disabled)::before { inset-inline-start: 125%; transition: inset-inline-start .65s cubic-bezier(.3, .6, .3, 1); }
+button.danger { --lip: color-mix(in srgb, var(--danger-ink) 34%, var(--edge)); --face: color-mix(in srgb, var(--danger-wash) 55%, var(--surface)); border-color: color-mix(in srgb, var(--danger-ink) 24%, var(--edge)); }
+button.danger:hover:not(:disabled) { --face: var(--danger-wash); border-color: color-mix(in srgb, var(--danger-ink) 45%, var(--edge)); }
+
+/* Flat ones: menus, list rows, links and squares of a calendar. */
+:is(button.link, .password button, .account button, .admin-user button, .notification-list button, .outline button, .attention button, .today li button, .steps li > button, .live-prompts button, .month button, .heat-month button, .record, .nav-more, nav button, .switch button) { box-shadow: none; translate: none; }
+:is(button.link, .password button, .account button, .admin-user button, .notification-list button, .outline button, .attention button, .today li button, .steps li > button, .live-prompts button, .month button, .heat-month button, .nav-more, nav button, .switch button):is(:hover, :active, :disabled, [aria-pressed]):not(#x) { box-shadow: none; translate: none; }
+:is(aside nav, .admin-sidebar nav) button[aria-current="page"]:not(#x) { box-shadow: inset 0 1px 0 var(--shine), 0 2px 0 color-mix(in srgb, var(--accent) 22%, var(--edge)); }
+button.record:hover:not(:disabled) { box-shadow: inset 0 1px 0 var(--shine), 0 3px 0 var(--lip), var(--drop); }
+.chips { padding-bottom: 6px; }
+
+/* Press and hold: the button fills up, and only a full one acts. */
+.hold { position: relative; isolation: isolate; overflow: hidden; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.hold::after { content: ""; position: absolute; z-index: -1; inset: 0; background: color-mix(in srgb, var(--danger-ink) 34%, transparent); transform: scaleX(0); transform-origin: left; transition: transform .25s ease-out; }
+.hold.primary::after { background: linear-gradient(90deg, rgb(16 28 58 / .3), rgb(16 28 58 / .55)); }
+.hold.icon-button::after { transform: scaleY(0); transform-origin: bottom; }
+.hold.is-held::after { transform: none; transition: transform var(--hold) linear; }
+.hold.is-held:not(#x) { box-shadow: inset 0 3px 7px rgb(31 42 72 / .24), 0 1px 0 var(--lip); }
+.hold-hint { position: fixed; z-index: 90; padding: 7px 13px; border-radius: 11px; background: var(--ink); color: var(--ground); font-size: 14px; font-weight: 600; pointer-events: none; translate: -50% calc(-100% - 9px); white-space: nowrap; }
+
+/* A new theme spreads from the button that chose it, with a ripple at its edge. */
+@property --wave { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes wave { from { --wave: 0px; } to { --wave: var(--wave-end); } }
+[data-wave]::view-transition-image-pair(root) { isolation: auto; }
+[data-wave]::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+[data-wave]::view-transition-new(root) {
+  animation: wave 1.05s cubic-bezier(.4, 0, .25, 1) both; mix-blend-mode: normal;
+  mask-image: radial-gradient(circle at var(--wave-x) var(--wave-y), #000 calc(var(--wave) - 210px), rgb(0 0 0 / .8) calc(var(--wave) - 165px), #000 calc(var(--wave) - 120px), rgb(0 0 0 / .66) calc(var(--wave) - 70px), rgb(0 0 0 / .85) calc(var(--wave) - 40px), transparent var(--wave));
+}
+@media (prefers-reduced-motion: reduce) {
+  button, .button, .hold::after { transition-duration: .01ms; }
+  :is(button, .button).primary::before { display: none; }
+  /* The filling says how long to hold, so it stays. */
+  .hold.is-held::after { transition-duration: var(--hold) !important; }
+}

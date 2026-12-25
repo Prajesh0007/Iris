@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ClipboardList, Copy, Database, KeyRound, LayoutGrid, LogOut, LockKeyhole, MailPlus, Megaphone, ShieldCheck, Upload, Users, Search } from "lucide-react";
@@ -35,7 +36,7 @@ function Status({ value }: { value: string }) {
 
 function date(value: string) {
   const stamp = new Date(value + (value.endsWith("Z") ? "" : "Z"));
-  return Number.isNaN(stamp.valueOf()) ? value : stamp.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(stamp.valueOf()) ? value : stamp.toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** Fourteen days ending today, including the days nobody submitted. */
@@ -43,7 +44,7 @@ function lastDays(rows: Summary["submissions"]) {
   const totals = new Map(rows.map((row) => [row.day, row.total]));
   return Array.from({ length: 14 }, (_, i) => {
     const at = new Date(Date.now() - (13 - i) * 86400000);
-    return { name: String(at.getUTCDate()), detail: at.toLocaleDateString(undefined, { day: "numeric", month: "long", timeZone: "UTC" }), value: totals.get(at.toISOString().slice(0, 10)) ?? 0 };
+    return { name: String(at.getUTCDate()), detail: at.toLocaleDateString(locale(), { day: "numeric", month: "long", timeZone: "UTC" }), value: totals.get(at.toISOString().slice(0, 10)) ?? 0 };
   });
 }
 

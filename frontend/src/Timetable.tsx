@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-react";
@@ -8,7 +9,7 @@ type Slot = { weekday: number; period: number; starts: string; ends: string; roo
 type Entry = Slot & { classId: string; name: string; subject: string; mine?: boolean };
 type Class = { id: string; name: string; locked?: boolean };
 // 1 January 2024 was a Monday.
-const days = Array.from({ length: 7 }, (_, n) => new Date(2024, 0, 1 + n).toLocaleDateString(undefined, { weekday: "long" }));
+const days = Array.from({ length: 7 }, (_, n) => new Date(2024, 0, 1 + n).toLocaleDateString(locale(), { weekday: "long" }));
 const today = () => (new Date().getDay() + 6) % 7;
 const later = (time: string, minutes: number) => {
   const total = Math.min(23 * 60 + 59, Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + minutes);

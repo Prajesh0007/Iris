@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Camera, Trash2 } from "lucide-react";
 import { api, useData, because } from "./api";
 import { useFeatures } from "./features";
+import { Hold } from "./ui";
 
 type Photos = { photos: Record<string, string>; reload: () => void };
 const Shared = createContext<Photos>({ photos: {}, reload: () => {} });
@@ -71,7 +72,7 @@ export function PhotoField({ email, name }: { email: string; name: string }) {
             if (file) void change(async () => api("photos/me", { data: await shrink(file, 320, 190_000, true) }));
           }} />
           <button type="button" disabled={busy} onClick={() => input.current?.click()}><Camera aria-hidden="true" />{has ? "Change photo" : "Add photo"}</button>
-          {has && <button type="button" disabled={busy} onClick={() => void change(() => api("photos/me", {}, "DELETE"))}><Trash2 aria-hidden="true" />Remove</button>}
+          {has && <Hold disabled={busy} hint="Hold to remove" ask="Remove your photo?" act={() => change(() => api("photos/me", {}, "DELETE"))}><Trash2 aria-hidden="true" />Remove</Hold>}
         </div>
         {error && <div role="alert">{error}</div>}
       </div>

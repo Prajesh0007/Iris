@@ -3,7 +3,7 @@ import { MessageCircle, Trash2 } from "lucide-react";
 import { api, useData, when, because } from "./api";
 import { useFeatures } from "./features";
 import { Avatar } from "./photos";
-import { Loading } from "./ui";
+import { Hold, Loading } from "./ui";
 
 type Post = { id: string; body: string; at: string; name: string; teacher: boolean; mine: boolean; email: string | null; removable: boolean };
 
@@ -24,10 +24,9 @@ function Thread({ path }: { path: string }) {
               <small><strong>{post.mine ? "You" : post.name}</strong>{post.teacher && ", teacher"}, {when(post.at)}</small>
               <p>{post.body}</p>
             </div>
-            {post.removable && <button type="button" className="icon-button" aria-label={"Remove message from " + (post.mine ? "you" : post.name)} onClick={async () => {
-              if (!confirm("Remove this message for everyone?")) return;
+            {post.removable && <Hold className="icon-button" aria-label={"Remove message from " + (post.mine ? "you" : post.name)} ask="Remove this message for everyone?" act={async () => {
               try { fail(""); await api("discussion/" + post.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
-            }}><Trash2 aria-hidden="true" /></button>}
+            }}><Trash2 aria-hidden="true" /></Hold>}
           </li>
         ))}</ul>
       )}

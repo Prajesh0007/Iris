@@ -10,7 +10,7 @@ import { canAnnotate } from "./files";
 import { GroupEditor, MyGroup } from "./Activities";
 import { audience, isPicture, Records, sharedWith, useLimit } from "./records";
 import type { Row } from "./records";
-import { Chips, Loading, Section, Stat, Switch, until, useNow } from "./ui";
+import { Chips, Hold, Loading, Section, Stat, Switch, until, useNow } from "./ui";
 const Annotate = lazy(() => import("./Annotate"));
 
 const kinds: Record<string, string> = { homework: "Homework", project: "Project", lab: "Lab work", reading: "Reading" };
@@ -153,7 +153,7 @@ export default function Assignments({ teacher }: { teacher: boolean }) {
                 {teacher && !task.locked && <span className="editor-tools">
                   {upgraded && members.length > 1 && <button className="icon-button" title="Project groups" aria-label={"Project groups for " + task.title} onClick={() => group(task)}><Users aria-hidden="true" /></button>}
                   {upgraded && <button className="icon-button" aria-label={"Edit " + task.title} onClick={() => edit(task)}><Pencil aria-hidden="true" /></button>}
-                  {!work.length && <button className="icon-button" aria-label={"Delete " + task.title} onClick={() => remove(task, "Delete this assignment for everyone?")}><Trash2 aria-hidden="true" /></button>}
+                  {!work.length && <Hold className="icon-button" aria-label={"Delete " + task.title} ask="Delete this assignment for everyone?" act={() => remove(task)}><Trash2 aria-hidden="true" /></Hold>}
                 </span>}
               </div>
               <p>{task.description}</p>

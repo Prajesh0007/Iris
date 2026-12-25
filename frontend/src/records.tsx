@@ -21,7 +21,7 @@ export async function attachment(f: FormData, limit: number) {
 export const audience = (f: FormData) => (f.get("classId") === "all" ? null : f.get("classId"));
 export const size = (bytes?: number) => (!bytes ? "" : bytes < 1_000_000 ? Math.max(1, Math.round(bytes / 1000)) + " KB" : (bytes / 1_000_000).toFixed(1) + " MB");
 export const useLimit = () => useData<{ maxUploadBytes: number }>("config").data?.maxUploadBytes ?? 3_000_000;
-export const sharedWith = (row: Row) => (row.audience?.length ? "For " + row.audience.join(", ") : "For everyone");
+export const sharedWith = (row: Row) => (row.audience?.length ? "Shared with " + row.audience.join(", ") : "For everyone");
 export const isPicture = (name?: string | null) => /\.(jpe?g|png|gif|webp)$/i.test(name ?? "");
 
 /** Search, refresh, an optional add form and the records, shared by every list page. */
@@ -33,7 +33,7 @@ export function Records({ path, noun, Icon, teacher, form, body, text, children,
   form: (row?: Row) => ReactNode;
   body: (f: FormData, row?: Row) => unknown | Promise<unknown>;
   text: (row: Row) => string;
-  children: (rows: Row[], tools: { remove: (row: Row, question: string) => void; edit: (row: Row) => void; reload: () => void }) => ReactNode;
+  children: (rows: Row[], tools: { remove: (row: Row) => void; edit: (row: Row) => void; reload: () => void }) => ReactNode;
   extra?: ReactNode;
   /** Filter buttons, given everything that matches the search. */
   filters?: (rows: Row[]) => ReactNode;
@@ -64,8 +64,7 @@ export function Records({ path, noun, Icon, teacher, form, body, text, children,
       show(undefined); reload(); refresh?.();
     } catch (problem) { fail(because(problem)); } finally { wait(false); }
   }
-  async function remove(row: Row, question: string) {
-    if (!confirm(question)) return;
+  async function remove(row: Row) {
     try { fail(""); await api(path + "/" + row.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
   }
   if (open)

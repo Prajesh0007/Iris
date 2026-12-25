@@ -1,3 +1,4 @@
+import { t } from "./language";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, BookOpen, GraduationCap, LogOut, Menu, Search, X } from "lucide-react";
@@ -356,7 +357,7 @@ export default function App() {
   const pageRef = useRef(page);
   pageRef.current = page;
   useEffect(() => {
-    document.title = academic ? page + " | Iris" : "Iris";
+    document.title = academic ? t(page) + " | Iris" : "Iris";
   }, [page, academic]);
   if (window.location.pathname === "/admin/setup") return <InitialAdminSetup />;
   if (user === undefined && sessionError)

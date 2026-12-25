@@ -47,8 +47,8 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
 
   const errors = [];
   let shots = 0;
-  async function visit(width, path = "/") {
-    const page = await (await browser.newContext({ viewport: { width, height: 850 }, reducedMotion: "reduce" })).newPage();
+  async function visit(width, path = "/", reducedMotion = "reduce") {
+    const page = await (await browser.newContext({ viewport: { width, height: 850 }, reducedMotion })).newPage();
     page.setDefaultTimeout(20000);
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => { if (m.type() === "error" && /Content Security Policy/i.test(m.text())) errors.push(m.text()); });
@@ -139,7 +139,10 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
     if (await page.getByRole("button", { name: "This order is right" }).count()) await click("This order is right");
     await ann.fits("ordering-question");
     await see("3 of 3 answered");
+    // Letting go early changes nothing and says what to do.
     await click("Submit exam");
+    await see("Hold to submit");
+    await ann.button("Submit exam").click({ delay: 1700 });
     await see("10 / 15");
   });
 
@@ -302,19 +305,95 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
     await mum.fits("parent-account");
   });
 
-  await t.test("menus change language, and what people wrote does not", async () => {
-    const { page } = ann;
-    for (const [code, exams, assignments] of [["hi", "परीक्षाएँ", "असाइनमेंट"], ["ta", "தேர்வுகள்", "பணிகள்"], ["te", "పరీక్షలు", "అసైన్‌మెంట్లు"]]) {
-      await page.goto(url + "/#/account");
-      await page.locator("select:has(option[value=ta])").selectOption(code);
-      await page.waitForFunction((c) => document.documentElement.lang === c, code);
-      await page.goto(url + "/#/exams");
-      await page.getByRole("heading", { name: exams, exact: true }).waitFor();
-      await page.getByRole("heading", { name: "Forces" }).waitFor();
-      await ann.open(assignments);
-      await page.getByRole("heading", { name: "Lab report" }).waitFor();
-      await ann.fits("language-" + code);
-    }
+  await t.test("deleting takes a full hold, by mouse or keyboard, and a theme spreads as a wave", async () => {
+    const ben = await visit(1280, "/", "no-preference"), { page, see } = ben;
+    const look = async (name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/hold-${name}.png` }); };
+    await calls.ben("notebook", { title: "Kept", body: "x" }, 201);
+    await calls.ben("notebook", { title: "Gone", body: "x" }, 201);
+    await ben.signIn("ben");
+    await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    await ben.open("Notebook");
+    const remove = ben.button("Delete Gone");
+    await remove.click();
+    await see("Hold to delete");
+    await remove.hover();
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    assert.equal(await page.getByRole("heading", { name: "Gone" }).count(), 1, "letting go early keeps the note");
+    await remove.click({ delay: 1250 });
+    await page.getByRole("heading", { name: "Gone" }).waitFor({ state: "detached" });
+    await ben.button("Delete Kept").focus();
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(1250);
+    await page.keyboard.up("Enter");
+    await page.getByRole("heading", { name: "Kept" }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: /^Account, / }).click();
+    await page.getByRole("heading", { name: "Two-step sign-in" }).waitFor();
+    await look("light");
+    await page.getByRole("radio", { name: "Dark" }).check();
+    assert.equal(await page.evaluate(() => "wave" in document.documentElement.dataset), true);
+    await page.waitForTimeout(330);
+    await look("wave");
+    await page.waitForFunction(() => !("wave" in document.documentElement.dataset) && document.documentElement.dataset.theme === "dark");
+    await look("dark");
+  });
+
+  await t.test("every page is in the chosen language, and what people wrote is not touched", async () => {
+    // What this test typed in, and names that stay as they are.
+    const own = /\S+@\S+|Forces|Physics|Spring|spring|Autumn|Lab report|(ann|ben|teacher|admin) person|, ann( person)?(?!@)|Mum|Dee Dee|report\.pdf|Group 1|Clear so far|Yes(, it is)?|\bNo\b|Is question 1 right|Add a date here|Match the units|Smallest first|falling ball|ABCD 2345|\$[^$]+\$|\d+ (Dec|Jan)|Iris|Google|CSV|PDF|UTC|English|Chrome|Windows|Linux|\bMB\b|Ctrl K|Install|Add to Home screen|\/admin/g;
+    const english = (page) => page.evaluate((source) => {
+      const found = new Set(), names = new RegExp(source, "g");
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        const box = node.parentElement;
+        if (box.closest("script, style, pre, code, .katex, textarea") || !box.getClientRects().length) continue;
+        if (/[A-Za-z]{3,}/.test(node.nodeValue.replace(names, ""))) found.add(node.nodeValue.trim());
+      }
+      for (const field of document.querySelectorAll("[placeholder], [aria-label], [title]"))
+        for (const name of ["placeholder", "aria-label", "title"]) if (/[A-Za-z]{3,}/.test((field.getAttribute(name) ?? "").replace(names, ""))) found.add(name + "=" + field.getAttribute(name));
+      return [...found];
+    }, own.source);
+    const left = {};
+    async function check(page, name) { await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector(".loading")); await page.waitForLoadState("networkidle"); const found = await english(page); if (found.length) left[name] = found; }
+    const places = ["overview", "exams", "interviews", "results", "grades", "assignments", "library", "notebook", "timetable", "calendar", "notices", "classes", "attendance", "notifications", "account"];
+    const teacher2 = await visit(1280);
+    await db.execute("DELETE FROM two_step");
+    await teacher2.signIn("teacher");
+    await teacher2.page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    for (const [who, visitor, codes] of [["student", ann, ["hi", "ta", "te"]], ["teacher", teacher2, ["te", "ta"]]])
+      for (const code of codes) {
+        await visitor.page.evaluate((c) => localStorage.setItem("iris-language", c), code);
+        for (const place of places) {
+          await visitor.page.goto(url + "/#/" + place);
+          if (place === "overview") await visitor.page.reload();
+          await visitor.page.locator("h1").first().waitFor();
+          await check(visitor.page, `${who} ${code} ${place}`);
+          if (["overview", "exams", "assignments", "account"].includes(place)) await visitor.fits(`${who}-${code}-${place}`);
+        }
+        await visitor.page.goto(url + "/#/exams");
+        await visitor.page.getByRole("heading", { name: "Forces" }).waitFor();
+      }
+    // The exam builder and the administrator pages hold most of the longer explanations.
+    await teacher2.page.locator(".tools button.primary").first().click();
+    await check(teacher2.page, "builder ta");
+    const admin = await visit(1280, "/admin");
+    await admin.page.evaluate(() => localStorage.setItem("iris-language", "hi"));
+    await admin.page.reload();
+    await check(admin.page, "admin sign-in hi");
+    await admin.page.locator("[name=email]").fill("admin@example.org");
+    await admin.page.locator("[name=password]").fill(password);
+    await admin.page.locator("button.primary").click();
+    const links = admin.page.locator(".admin-sidebar nav button");
+    await links.first().waitFor();
+    for (let n = 0; n < await links.count(); n++) { await links.nth(n).click(); await check(admin.page, "admin hi " + n); }
+    for (const done of [ann, teacher2, admin]) await done.page.close();
+    const guest = await visit(390);
+    await guest.page.evaluate(() => localStorage.setItem("iris-language", "ta"));
+    await guest.page.reload();
+    await check(guest.page, "landing ta");
+    await guest.fits("landing-ta");
+    assert.deepEqual(left, {});
   });
 
   assert.deepEqual(errors, []);

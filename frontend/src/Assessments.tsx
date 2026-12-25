@@ -37,7 +37,7 @@ import { Practice } from "./Practice";
 import type { GuidePart } from "./QuestionTools";
 import { languages, useLanguages } from "./run";
 import type { Language } from "./run";
-import { Aperture, Chips, Empty, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
+import { Aperture, Chips, Empty, Hold, Loading, Modal, Stat, Tilt, until, useNow } from "./ui";
 type Kind = "interview" | "exam";
 type Entry = {
   id: string;
@@ -307,16 +307,10 @@ export function Catalog({
                   >
                     Duplicate as draft
                   </button>
-                  {Boolean(entry.mine) && <button
+                  {Boolean(entry.mine) && <Hold
                     className="danger"
                     disabled={busy}
-                    onClick={async () => {
-                      if (
-                        !confirm(
-                          "Archive this assessment? Existing results will remain available.",
-                        )
-                      )
-                        return;
+                    hint="Hold to archive" ask="Archive this assessment? Existing results will remain available." act={async () => {
                       try {
                         await api("exams/" + entry.id, {}, "DELETE");
                         select(undefined);
@@ -327,7 +321,7 @@ export function Catalog({
                     }}
                   >
                     Archive
-                  </button>}
+                  </Hold>}
                 </>
               ) : (
                 <button
@@ -696,24 +690,10 @@ function Session({
               </button>
             ))}
           </div>
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => {
-              if (
-                confirm(
-                  "Submit " +
-                    count +
-                    " of " +
-                    questions.length +
-                    " answers? This ends your attempt.",
-                )
-              )
-                send(true);
-            }}
-          >
+          <Hold className="primary" time={1500} hint="Hold to submit" disabled={busy} ask={`Submit ${count} of ${questions.length} answers? This ends your attempt.`} act={() => send(true)}>
             {"Submit " + entry.kind}
-          </button>
+          </Hold>
+          <small>Press and hold to submit. This ends your attempt.</small>
         </section>
       </div>
     </div>

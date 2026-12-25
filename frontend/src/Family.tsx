@@ -2,7 +2,7 @@ import { useState } from "react";
 import { LogOut, ShieldCheck } from "lucide-react";
 import { api, because, percent, useData, when } from "./api";
 import type { User } from "./api";
-import { LanguagePicker } from "./language";
+import { LanguagePicker, locale } from "./language";
 import { MyData, TwoStep } from "./Security";
 import { Aperture, Chips, Empty, Loading, PasswordField, Stat, useNow } from "./ui";
 
@@ -76,7 +76,7 @@ function ChildRecord({ id }: { id: string }) {
       </section>
       <section className="panel stack"><h2>Late or absent</h2>
         {!away.length && <p>Never late or absent.</p>}
-        <ul className="plain-list">{away.map((mark) => <li key={mark.id}><span><strong>{new Date(mark.date + "T00:00").toLocaleDateString(undefined, { dateStyle: "medium" })}</strong><small>{mark.name}, period {mark.period}</small></span><span className={"pill " + (mark.status === "Late" ? "warning" : "danger")}>{mark.status}</span></li>)}</ul>
+        <ul className="plain-list">{away.map((mark) => <li key={mark.id}><span><strong>{new Date(mark.date + "T00:00").toLocaleDateString(locale(), { dateStyle: "medium" })}</strong><small>{mark.name}, period {mark.period}</small></span><span className={"pill " + (mark.status === "Late" ? "warning" : "danger")}>{mark.status}</span></li>)}</ul>
       </section>
     </div>
   );

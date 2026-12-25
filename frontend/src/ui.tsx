@@ -1,5 +1,7 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState, useId } from "react";
-import type { ChangeEvent, CSSProperties, PointerEvent, ReactNode } from "react";
+import type { ButtonHTMLAttributes, ChangeEvent, CSSProperties, PointerEvent, ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { t } from "./language";
 import type { LucideIcon } from "lucide-react";
 import CountUp from "./vendor/react-bits/CountUp";
 
@@ -90,6 +92,56 @@ export function Empty({ Icon, title, children }: { Icon?: LucideIcon; title: str
       {children && <p>{children}</p>}
     </div>
   );
+}
+
+/**
+ * A button for things that can't be taken back. It fills while it is held, with a finger, the mouse, Space or Enter,
+ * and acts only when it is full. A screen reader presses buttons without holding them, so it gets the question instead.
+ */
+export function Hold({ act, ask, time = 1000, hint = "Hold to delete", className = "", ...rest }: { act: () => unknown; ask: string; time?: number; hint?: string } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onClick">) {
+  const [held, set] = useState(false);
+  const [spot, point] = useState<{ left: number; top: number }>();
+  const timer = useRef(0), pressed = useRef(false);
+  const latest = useRef(act);
+  latest.current = act;
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!spot) return;
+    const gone = setTimeout(() => point(undefined), 1600);
+    return () => clearTimeout(gone);
+  }, [spot]);
+  function start() {
+    clearTimeout(timer.current);
+    pressed.current = true;
+    point(undefined); set(true);
+    timer.current = window.setTimeout(() => { timer.current = 0; set(false); latest.current(); }, time);
+  }
+  /** Let go too early: nothing happens, and the button says what to do. */
+  function stop(button: HTMLButtonElement, tell: boolean) {
+    if (!timer.current) return;
+    clearTimeout(timer.current);
+    timer.current = 0;
+    set(false);
+    const box = button.getBoundingClientRect();
+    if (tell) point({ left: Math.min(innerWidth - 80, Math.max(80, box.left + box.width / 2)), top: box.top });
+  }
+  const key = (event: { key: string }) => event.key === " " || event.key === "Enter";
+  return <>
+    <button
+      type="button" title={hint} {...rest} className={`hold ${className}${held ? " is-held" : ""}`} style={cssVars({ "--hold": time + "ms" })}
+      onPointerDown={(event) => { if (event.button === 0) start(); }}
+      onPointerUp={(event) => stop(event.currentTarget, true)}
+      onPointerLeave={(event) => stop(event.currentTarget, false)}
+      onPointerCancel={(event) => stop(event.currentTarget, false)}
+      onKeyDown={(event) => { if (key(event)) { event.preventDefault(); if (!event.repeat) start(); } }}
+      onKeyUp={(event) => { if (key(event)) { event.preventDefault(); stop(event.currentTarget, true); pressed.current = false; } }}
+      onBlur={(event) => stop(event.currentTarget, false)}
+      onContextMenu={(event) => { if (held) event.preventDefault(); }}
+      onClick={() => { if (!pressed.current && confirm(ask)) act(); pressed.current = false; }}
+    />
+    {/* Inside an open dialog the page behind it can't be seen, so the hint goes where the button is. */}
+    {spot && createPortal(<span className="hold-hint" role="status" style={spot}>{hint}</span>, document.querySelector("dialog[open]:last-of-type") ?? document.body)}
+  </>;
 }
 
 /** One labelled group of settings: what it is on the left, the fields on the right. */
@@ -196,11 +248,23 @@ export function applyTheme(theme: Theme) {
   // Phones colour the bar above the page to match it.
   document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content = getComputedStyle(document.documentElement).getPropertyValue("--ground");
 }
+/** Lets a change to the whole page spread out from where it was chosen. */
+function spread(from: Element, change: () => void) {
+  const root = document.documentElement;
+  // Older browsers, and people who asked for less motion, see the change at once.
+  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  const box = from.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+  root.style.setProperty("--wave-x", x + "px");
+  root.style.setProperty("--wave-y", y + "px");
+  root.style.setProperty("--wave-end", Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 210 + "px");
+  root.dataset.wave = "";
+  document.startViewTransition(change).finished.finally(() => { delete root.dataset.wave; });
+}
 export function useTheme() {
   const [theme, set] = useState<Theme>(storedTheme);
-  return [theme, (next: Theme) => {
+  return [theme, (next: Theme, from: Element) => {
     set(next);
-    applyTheme(next);
+    spread(from, () => applyTheme(next));
     try {
       localStorage.setItem("iris-theme", next);
     } catch {

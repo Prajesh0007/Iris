@@ -4,7 +4,7 @@ import { ArrowLeft, Download, MessageSquarePlus, Trash2 } from "lucide-react";
 import { api, because, useData } from "./api";
 import { isPicture } from "./records";
 import type { Row } from "./records";
-import { Loading } from "./ui";
+import { Hold, Loading } from "./ui";
 
 type Note = { id: string; page: number; x: number; y: number; body: string; author: string; mine: number };
 type Spot = { page: number; x: number; y: number };
@@ -96,7 +96,7 @@ export default function Annotate({ work, teacher, back }: { work: Row; teacher: 
           {!notes.length && !teacher && <p>No comments yet.</p>}
           <ol className="notes">{notes.map((note, n) => (
             <li key={note.id} id={"note-" + note.id} className={chosen === note.id ? "is-chosen" : ""}><b aria-hidden="true">{n + 1}</b><span>{note.body}<small>{note.author}{pages > 1 && ", page " + note.page}</small></span>
-              {teacher && Boolean(note.mine) && <button className="icon-button" aria-label={"Delete comment " + (n + 1)} onClick={async () => { try { fail(""); await api("file-comments/" + note.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); } }}><Trash2 aria-hidden="true" /></button>}
+              {teacher && Boolean(note.mine) && <Hold className="icon-button" aria-label={"Delete comment " + (n + 1)} ask="Delete this comment?" act={async () => { try { fail(""); await api("file-comments/" + note.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); } }}><Trash2 aria-hidden="true" /></Hold>}
             </li>
           ))}</ol>
         </aside>

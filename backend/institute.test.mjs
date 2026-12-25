@@ -24,7 +24,7 @@ test("Exam corrections, privacy, families and classroom activities", async (t) =
   async function person(name, role) {
     const client = apiClient(port), email = name + "@example.org";
     // Straight into the database, because registration allows five accounts from one address.
-    await db.execute("INSERT INTO users(id,name,email,password_hash,role,approved) SELECT ?,?,?,COALESCE((SELECT h.password_hash FROM (SELECT password_hash FROM users WHERE password_hash<>'' LIMIT 1) h),''),?,1", [randomUUID(), name + " person", email, role]);
+    await db.execute("INSERT INTO users(id,name,email,password_hash,role,approved) SELECT ?,?,?,COALESCE((SELECT h.password_hash FROM (SELECT password_hash FROM users WHERE email='admin@example.org') h),''),?,1", [randomUUID(), name + " person", email, role]);
     if (!(await db.execute("SELECT password_hash h FROM users WHERE email=?", [email]))[0][0].h) {
       await db.execute("DELETE FROM users WHERE email=?", [email]);
       await client("auth/register", { name: name + " person", email, password, role: "student" }, 201);

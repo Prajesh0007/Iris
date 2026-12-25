@@ -7,7 +7,7 @@ import { localDate } from "./Composer";
 import { Avatar } from "./photos";
 import { languages } from "./run";
 import type { Language } from "./run";
-import { Aperture, Loading, Section, Switch, Tilt, until, useNow } from "./ui";
+import { Aperture, Hold, Loading, Section, Switch, Tilt, until, useNow } from "./ui";
 
 type Student = { email: string; name: string | null };
 type State = "scheduled" | "live" | "ended";
@@ -114,10 +114,9 @@ export function LiveList({ list, teacher, open, edit, changed }: { list: Entry[]
                 <button className={entry.state === "live" ? "primary" : ""} onClick={() => open(entry.id)}>{entry.state === "ended" ? (teacher || entry.shared ? "View feedback" : "View") : entry.state === "live" ? "Join now" : "Open room"}</button>
                 {teacher && entry.state === "scheduled" && <span className="editor-tools">
                   <button className="icon-button" aria-label={"Edit " + entry.title} onClick={() => edit(entry.id)}><Pencil aria-hidden="true" /></button>
-                  <button className="icon-button" aria-label={"Cancel " + entry.title} onClick={async () => {
-                    if (!confirm("Cancel this interview and tell the student?")) return;
+                  <Hold className="icon-button" aria-label={"Cancel " + entry.title} hint="Hold to cancel" ask="Cancel this interview and tell the student?" act={async () => {
                     try { fail(""); await api("live/" + entry.id, {}, "DELETE"); changed(); } catch (problem) { fail(because(problem)); }
-                  }}><Trash2 aria-hidden="true" /></button>
+                  }}><Trash2 aria-hidden="true" /></Hold>
                 </span>}
               </div>
             </Tilt>

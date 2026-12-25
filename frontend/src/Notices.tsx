@@ -6,7 +6,7 @@ import { useFeatures } from "./features";
 import { shrink } from "./photos";
 import { audience, Records, sharedWith } from "./records";
 import type { Row } from "./records";
-import { Chips, Section, Switch } from "./ui";
+import { Chips, Hold, Section, Switch } from "./ui";
 
 function NoticeForm({ row, picture, setPicture }: { row?: Row; picture?: string | null; setPicture: (value?: string | null) => void }) {
   const upgraded = useFeatures();
@@ -104,7 +104,7 @@ export default function Notices({ teacher }: { teacher: boolean }) {
             {row.priority !== "normal" && <span className={"pill " + (row.priority === "urgent" ? "danger" : "warning")}>{row.priority === "urgent" ? "Urgent" : "Important"}</span>}
             {teacher && !row.locked && <span className="editor-tools">
               <button className="icon-button" aria-label={"Edit " + row.title} onClick={() => edit(row)}><Pencil aria-hidden="true" /></button>
-              <button className="icon-button" aria-label={"Delete " + row.title} onClick={() => remove(row, "Delete this notice for everyone?")}><Trash2 aria-hidden="true" /></button>
+              <Hold className="icon-button" aria-label={"Delete " + row.title} ask="Delete this notice for everyone?" act={() => remove(row)}><Trash2 aria-hidden="true" /></Hold>
             </span>}
           </div>
           <p>{row.description}</p>

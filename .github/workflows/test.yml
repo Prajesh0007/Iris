@@ -40,11 +40,13 @@ jobs:
       - run: sh backend/setup.sh
       - run: npm ci --prefix backend
       - name: Build the site
-        if: matrix.suite == 'browser' || matrix.suite == 'screens' || matrix.suite == 'unit'
+        if: contains(fromJSON('["browser", "screens", "compatibility", "unit"]'), matrix.suite)
         run: npm ci --prefix frontend && npm run build --prefix frontend
       - name: Find the browser
-        if: matrix.suite == 'browser' || matrix.suite == 'screens'
-        run: echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+        if: contains(fromJSON('["browser", "screens", "compatibility"]'), matrix.suite)
+        run: |
+          echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo "EDGE_PATH=$(command -v microsoft-edge)" >> "$GITHUB_ENV"
       - name: Run the suite
         shell: bash
         run: npm ${{ matrix.suite == 'integration' && 'test' || format('run test:{0}', matrix.suite) }} --prefix backend 2>&1 | tee suite.log

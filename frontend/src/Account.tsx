@@ -11,7 +11,7 @@ import { Aperture, Loading, PasswordField, useTheme, type Theme } from "./ui";
 type Device = { id: string; device: string; createdAt: string | null; current: boolean };
 const themes: [Theme, string, typeof Sun][] = [["light", "Light", Sun], ["dark", "Dark", Moon], ["system", "Match device", Monitor]];
 
-function ChangePassword({ changed }: { changed: () => void }) {
+export function ChangePassword({ changed }: { changed: () => void }) {
   const [message, say] = useState("");
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -42,7 +42,8 @@ function ChangePassword({ changed }: { changed: () => void }) {
   );
 }
 
-function Devices({ data, error, reload }: { data?: Device[]; error?: string; reload: () => void }) {
+export function Devices({ hours = 8 }: { hours?: number }) {
+  const { data, error, reload } = useData<Device[]>("auth/sessions");
   const [failure, fail] = useState("");
   const revoke = async (id?: string) => {
     fail("");
@@ -54,7 +55,7 @@ function Devices({ data, error, reload }: { data?: Device[]; error?: string; rel
         <h2>Signed-in devices</h2>
         {data && data.length > 1 && <button onClick={() => revoke()}>Sign out all others</button>}
       </div>
-      <p>Sessions end by themselves after 8 hours.</p>
+      <p>Sessions end by themselves after {hours} hours.</p>
       {(error || failure) && <div role="alert">{error || failure}</div>}
       {!data && !error && <Loading />}
       <ul className="plain-list">
@@ -75,7 +76,7 @@ function Devices({ data, error, reload }: { data?: Device[]; error?: string; rel
 
 export default function Account({ user }: { user: User }) {
   const [theme, setTheme] = useTheme();
-  const devices = useData<Device[]>("auth/sessions");
+  const [changes, count] = useState(0);
   return (
     <div className="account-grid">
       <section className="panel stack">
@@ -93,9 +94,9 @@ export default function Account({ user }: { user: User }) {
         <GoogleLogin role={user.role} link complete={() => {}} />
       </section>
       {user.role !== "admin" && <PhoneAlerts />}
-      <ChangePassword changed={devices.reload} />
+      <ChangePassword changed={() => count(changes + 1)} />
       <TwoStep urge={user.role === "teacher"} />
-      <Devices {...devices} />
+      <Devices key={changes} />
       <MyData role={user.role} />
     </div>
   );

@@ -17,6 +17,7 @@ from db import DB, Model, Title, check, engine, env, uid
 router = APIRouter(prefix="/auth")
 production = env("NODE_ENV") == "production" or env("VERCEL") == "1"
 approval = production or env("REQUIRE_STUDENT_APPROVAL") == "true"
+admin_two_step = production or env("REQUIRE_ADMIN_TWO_STEP") == "true"
 Email = Annotated[EmailStr, Field(max_length=254), AfterValidator(str.lower)]
 dummy = bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt())
 
@@ -160,10 +161,13 @@ def session(db, user, response, request):
     if previous:
         db.run("DELETE FROM sessions WHERE digest=%s", digest(previous))
     token = secrets.token_hex(32)
+    # An administrator's session opens everything, so it ends sooner.
+    hours = 2 if user["role"] == "admin" else 8
     db.run(
-        "INSERT INTO sessions VALUES(%s,%s,DATE_ADD(NOW(),INTERVAL 8 HOUR))",
+        "INSERT INTO sessions VALUES(%s,%s,DATE_ADD(NOW(),INTERVAL %s HOUR))",
         digest(token),
         user["id"],
+        hours,
     )
     if features.ready(db):
         db.run(
@@ -174,7 +178,7 @@ def session(db, user, response, request):
     response.set_cookie(
         "iris_session",
         token,
-        max_age=28800,
+        max_age=hours * 3600,
         path="/api",
         httponly=True,
         secure=production,
@@ -243,6 +247,12 @@ def login(data: Login, db: DB, response: Response, request: Request):
         auth_limit("two-step", user["id"], 8)
         check(twostep.spend(db, user["id"], data.code), 401, "That code isn’t right or was already used. Wait for the next one.")
     result = session(db, user, response, request)
+    if user["role"] == "admin":
+        # Imported here because administration depends on this module.
+        from administration import audit
+
+        failed = db.one("SELECT hits FROM auth_limits WHERE bucket=%s", bucket)["hits"] > 1
+        audit(db, user, user["email"], "signed_in_after_failed_tries" if failed else "signed_in")
     release_login_limit(bucket)
     release_login_limit(request.state.login_bucket)
     return result
@@ -287,6 +297,29 @@ def student(user: User):
 
 Teacher = Annotated[dict, Depends(teacher)]
 Student = Annotated[dict, Depends(student)]
+
+
+def recent(db, request):
+    """Whether this browser's password was given in the last 15 minutes."""
+    return bool(db.one(
+        "SELECT 1 FROM session_details WHERE digest=%s AND created_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)",
+        digest(request.cookies.get("iris_session", "")),
+    ))
+
+
+class Confirm(Model):
+    password: str = Field(min_length=1, max_length=72)
+
+
+@router.post("/confirm")
+def confirm_identity(data: Confirm, user: Account, db: DB, response: Response, request: Request):
+    """Give the password again before a powerful action. The old session is replaced by a fresh one."""
+    bucket = auth_limit("confirm", user["id"], 8)
+    row = db.one("SELECT password_hash FROM users WHERE id=%s FOR UPDATE", user["id"])
+    check(matches(data.password, row["password_hash"]), 403, "Your password is incorrect.")
+    result = session(db, user, response, request)
+    release_login_limit(bucket)
+    return result
 
 
 @router.get("/me")

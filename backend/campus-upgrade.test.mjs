@@ -65,6 +65,8 @@ test("Release works before the database upgrade, and an administrator can apply 
     await teacher("admin/database/upgrade", {}, 403);
     const [before] = await db.query("SELECT COUNT(*) total FROM submissions");
     assert.deepEqual(await admin("admin/database/upgrade", {}), { applied: true });
+    // This session is older than the table that says when the password was given.
+    await admin("auth/confirm", { password });
     assert.deepEqual(await admin("admin/database/upgrade", {}), { applied: false });
     const [after] = await db.query("SELECT COUNT(*) total FROM submissions");
     assert.deepEqual(after, before);

@@ -6,7 +6,7 @@ import { translator } from "../frontend/src/translate.ts";
 
 const words = (code) => JSON.parse(readFileSync(new URL(`../frontend/src/locales/${code}.json`, import.meta.url), "utf8"));
 // Names of products, file types and spreadsheet headings stay as they are.
-const SAME = /\b(Iris|Google|Authenticator|Microsoft|2FAS|CSV|PDF|JPEG|PNG|MB|UTC|HTTPS|API|Excel|Sheets|Meet|Zoom|Teams|Python|Java|Safari|Share|Install|Add to Home [Ss]creen|Ctrl K|Main|class|Name|Email|Role|Question|Correct|student|teacher|admin|frac)\b|\b[A-D]\b/g;
+const SAME = /\b(Iris|Google|Authenticator|Microsoft|2FAS|CSV|PDF|JPEG|PNG|MB|UTC|HTTPS|API|Excel|Sheets|Meet|Zoom|Teams|Python|Java|Brave|Chrome|Edge|Safari|Use Google services for push messaging|settings\/privacy|brave|Share|Install|Add to Home [Ss]creen|Ctrl K|Main|class|Name|Email|Role|Question|Correct|student|teacher|admin|frac)\b|\b[A-D]\b/g;
 
 for (const code of ["hi", "ta", "te"])
   test("Every text is translated: " + code, () => {

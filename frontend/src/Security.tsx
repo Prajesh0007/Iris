@@ -7,8 +7,8 @@ import { Qr } from "./Qr";
 import { Modal, PasswordField } from "./ui";
 
 /** Codes from an authenticator app, asked for after the password. */
-export function TwoStep({ urge }: { urge?: boolean }) {
-  const { data, reload } = useData<{ on: boolean; backupCodes: number }>("auth/two-step");
+export function TwoStep({ urge, changed }: { urge?: boolean; changed?: () => void }) {
+  const { data, reload } = useData<{ on: boolean; backupCodes: number; required?: boolean }>("auth/two-step");
   const [step, go] = useState<"" | "password" | "scan" | "codes" | "off">("");
   const [setup, set] = useState({ secret: "", address: "" });
   const [codes, keep] = useState<string[]>([]);
@@ -30,7 +30,7 @@ export function TwoStep({ urge }: { urge?: boolean }) {
   return (
     <section className="panel stack">
       <div className="row"><h2>Two-step sign-in</h2><span className={"pill" + (data.on ? " good" : "")}>{data.on ? "On" : "Off"}</span></div>
-      <p>{data.on ? "Iris asks for a code from your phone after your password." : "Even someone who knows your password can’t get in without your phone."}{!data.on && urge && <strong> Recommended for your account, because you can see other people’s records.</strong>}</p>
+      <p>{data.on ? "Iris asks for a code from your phone after your password." : "Even someone who knows your password can’t get in without your phone."}{!data.on && urge && <strong>{data.required ? " Administrators must turn this on before they can open anything else." : " Recommended for your account, because you can see other people’s records."}</strong>}</p>
       {data.on && data.backupCodes < 3 && <p className="notice-line warn">You have {data.backupCodes} backup codes left. Turn two-step sign-in off and on again to get new ones.</p>}
       <div><button className={data.on ? "" : "primary"} onClick={() => go(data.on ? "off" : "password")}><ShieldCheck aria-hidden="true" />{data.on ? "Turn off two-step sign-in" : "Turn on two-step sign-in"}</button></div>
       {step && (
@@ -40,7 +40,7 @@ export function TwoStep({ urge }: { urge?: boolean }) {
             <p>You need an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or 2FAS.</p>
             <PasswordField key="password" name="password" label="Your password" autoComplete="current-password" minLength={1} />
           </>, "Continue")}
-          {step === "scan" && form(async (f) => { keep((await api("auth/two-step/confirm", { code: f.get("code") })).backupCodes); go("codes"); reload(); }, <>
+          {step === "scan" && form(async (f) => { keep((await api("auth/two-step/confirm", { code: f.get("code") })).backupCodes); go("codes"); reload(); changed?.(); }, <>
             <h2>Scan this with your app</h2>
             <Qr text={setup.address} label="Code for your authenticator app" />
             <details><summary>I can’t scan it</summary><p>Type this key into the app: <code className="setup-key">{setup.secret.match(/.{4}/g)?.join(" ")}</code></p></details>
@@ -55,7 +55,7 @@ export function TwoStep({ urge }: { urge?: boolean }) {
               <button className="primary" onClick={close}>I’ve saved them</button>
             </div>
           </>}
-          {step === "off" && form(async (f) => { await api("auth/two-step/off", { password: f.get("password"), code: f.get("code") }); close(); reload(); }, <>
+          {step === "off" && form(async (f) => { await api("auth/two-step/off", { password: f.get("password"), code: f.get("code") }); close(); reload(); changed?.(); }, <>
             <h2>Turn off two-step sign-in</h2>
             <PasswordField name="password" label="Your password" autoComplete="current-password" minLength={1} />
             <label>Code from the app, or a backup code<input name="code" autoComplete="one-time-code" required minLength={6} maxLength={12} /></label>

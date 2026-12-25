@@ -5,8 +5,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field
 
+import auth
 import features
 import mail
+import twostep
 from auth import Account, Email, address, auth_limit, digest, hash_password, new_reset_token
 from db import DB, Database, Model, Title, check, engine, env, uid
 from normalization import columns
@@ -50,8 +52,13 @@ def migrate(conn):
     conn.exec_driver_sql("INSERT INTO schema_migrations(version) VALUES(%s)", (VERSION,))
 
 
-def administrator(user: Account):
+def administrator(user: Account, request: Request, db: DB):
+    """Every lock on the administrator's addresses, so a stolen password or an open browser is not enough."""
     check(user["role"] == "admin", 403, "Administrator access required.")
+    # An older database must still let its administrator in to update it.
+    if features.ready(db):
+        check(not auth.admin_two_step or twostep.enabled(db, user["id"]), 403, "Turn on two-step sign-in first.")
+        check(request.method == "GET" or auth.recent(db, request), 428, "Confirm your password to continue.")
     return user
 
 

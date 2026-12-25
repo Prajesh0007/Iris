@@ -54,5 +54,5 @@ jobs:
         if: failure() && hashFiles('suite.log') != ''
         shell: bash
         run: |
-          lines=$(grep -nE "not ok|error:|Error:|expected:|actual:|test\.mjs:[0-9]+|FAIL|Expected" suite.log | cut -c1-300 | head -40)
+          lines=$(grep -nE "not ok|rror:|rror \[|expected:|actual:|test\.mjs:[0-9]+|FAIL|Expected" suite.log | cut -c1-300 | head -40)
           lines="${lines//'%'/'%25'}"; echo "::error title=${{ matrix.suite }}::${lines//$'\n'/'%0A'}"

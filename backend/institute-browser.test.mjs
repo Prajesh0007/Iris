@@ -341,7 +341,7 @@ test("New exam, class, security and family screens in Chromium", async (t) => {
 
   await t.test("every page is in the chosen language, and what people wrote is not touched", async () => {
     // What this test typed in, and names that stay as they are.
-    const own = /\S+@\S+|Forces|Physics|Spring|spring|Autumn|Lab report|(ann|ben|teacher|admin) person|, ann( person)?(?!@)|Mum|Dee Dee|report\.pdf|Group 1|Clear so far|Yes(, it is)?|\bNo\b|Is question 1 right|Add a date here|Match the units|Smallest first|falling ball|ABCD 2345|\$[^$]+\$|\d+ (Dec|Jan)|Iris|Google|CSV|PDF|UTC|English|Chrome|Windows|\bMB\b|Ctrl K|Install|Add to Home screen|\/admin/g;
+    const own = /\S+@\S+|Forces|Physics|Spring|spring|Autumn|Lab report|(ann|ben|teacher|admin) person|, ann( person)?(?!@)|Mum|Dee Dee|report\.pdf|Group 1|Clear so far|Yes(, it is)?|\bNo\b|Is question 1 right|Add a date here|Match the units|Smallest first|falling ball|ABCD 2345|\$[^$]+\$|\d+ (Dec|Jan)|Iris|Google|CSV|PDF|UTC|English|Chrome|Windows|Linux|\bMB\b|Ctrl K|Install|Add to Home screen|\/admin/g;
     const english = (page) => page.evaluate((source) => {
       const found = new Set(), names = new RegExp(source, "g");
       const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

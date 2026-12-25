@@ -7,6 +7,7 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import verify_oauth2_token
 from pydantic import Field, TypeAdapter, ValidationError
 
+import twostep
 from auth import Email, User, allowed, digest, production, session
 from db import DB, Model, check, env, uid
 
@@ -129,6 +130,7 @@ def login(data: Credential, request: Request, response: Response, db: DB):
     check(not user.get("suspended"), 403, "Your account is suspended. Contact your administrator.")
     if not allowed(user):
         return {"pending": True}
+    check(not twostep.enabled(db, user["id"]), 403, "This account uses two-step sign-in. Sign in with your password and a code.")
     return session(db, user, response, request)
 
 

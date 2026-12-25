@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Download, Flame, GraduationCap, Plus } from "lucide-react";
+import { Download, Flame, GraduationCap, Plus, QrCode } from "lucide-react";
+import { CheckInScreen } from "./Activities";
 import { api, download, useData, because } from "./api";
 import { StatusBar } from "./charts";
 import { useFeatures } from "./features";
@@ -243,6 +244,7 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
   const [away, setAway] = useState<string[]>([]);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
+  const [scanning, scan] = useState(false);
   const members = classes.find((c) => c.id === classId)?.students ?? [];
   const slot = Number(period);
   useEffect(() => {
@@ -250,10 +252,10 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
     let active = true;
     mark({}); setRecorded(false); setReady(false); setTopic("");
     if (!classId || !date || !Number.isInteger(slot) || slot < 1 || slot > 24) return;
-    api<{ recorded: boolean; statuses: Record<string, Status>; topic: string; leave: string[] }>(`attendance/roll?classId=${encodeURIComponent(classId)}&date=${date}&period=${slot}`).then((roll) => {
+    api<{ recorded: boolean; statuses: Record<string, Status>; topic: string; leave: string[]; checkedIn: string[] }>(`attendance/roll?classId=${encodeURIComponent(classId)}&date=${date}&period=${slot}`).then((roll) => {
       if (!active) return;
       setAway(roll.leave);
-      mark({ ...Object.fromEntries(roll.leave.map((email) => [email, "Excused" as Status])), ...roll.statuses }); setTopic(roll.topic); setRecorded(roll.recorded); setReady(true); fail("");
+      mark({ ...Object.fromEntries(roll.leave.map((email) => [email, "Excused" as Status])), ...Object.fromEntries(roll.checkedIn.map((email) => [email, "Present" as Status])), ...roll.statuses }); setTopic(roll.topic); setRecorded(roll.recorded); setReady(true); fail("");
     }, (problem) => { if (active) fail(problem.message); });
     return () => { active = false; };
   }, [classId, date, slot]);
@@ -283,6 +285,8 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
           <div className="row">
             <div><h2>Roll</h2><small aria-live="polite">{missing ? missing + " still to mark" : "Everyone is marked"}</small></div>
             <ul className="legend">{statuses.map((status) => <li key={status}><i className={"tone-" + status.toLowerCase()} />{having(status).length} {status.toLowerCase()}</li>)}</ul>
+            {upgraded && <button type="button" onClick={() => scan(true)}><QrCode aria-hidden="true" />Students scan a code</button>}
+            {having("Present").length > 0 && missing > 0 && <button type="button" onClick={() => mark(Object.fromEntries(members.map((m) => [m.email, marks[m.email] ?? "Absent"])))}>Mark the rest absent</button>}
             <button type="button" onClick={() => mark(Object.fromEntries(members.map((m) => [m.email, marks[m.email] ?? "Present"])))}>Mark the rest present</button>
           </div>
           <ul className="roll">
@@ -299,6 +303,11 @@ function Roll({ classes, initial, close, saved }: { classes: Class[]; initial: s
           </ul>
         </section>
       ) : <p>This class has no students yet. Add them on the Classes page.</p>)}
+      {scanning && <CheckInScreen classId={classId} name={classes.find((c) => c.id === classId)!.name} date={date} period={slot} close={(emails) => {
+        scan(false);
+        // Anyone already marked by hand keeps that mark, unless it was absent.
+        mark((current) => ({ ...current, ...Object.fromEntries(members.filter((m) => emails.includes(m.email.toLowerCase()) && (!current[m.email] || current[m.email] === "Absent")).map((m) => [m.email, "Present" as Status])) }));
+      }} />}
       {error && <div role="alert">{error}</div>}
       <div className="row composer-footer"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={busy || !ready || !members.length}>Save</button></div>
     </form>

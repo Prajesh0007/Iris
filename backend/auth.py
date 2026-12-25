@@ -25,6 +25,8 @@ class Login(Model):
     email: Email
     password: str = Field(min_length=1, max_length=72)
     role: Literal["teacher", "student", "admin"]
+    # From an authenticator app, when the account asks for one.
+    code: str = Field(default="", max_length=20)
 
 
 class Register(Login):
@@ -231,6 +233,15 @@ def login(data: Login, db: DB, response: Response, request: Request):
     check(current_user == user, 401, "Account changed. Please sign in again.")
     check(not user["suspended"], 403, "Your account is suspended. Contact your administrator.")
     check(allowed(user), 403, "Ask an administrator to approve your account.")
+    # Imported here because twostep depends on this module.
+    import twostep
+
+    if twostep.enabled(db, user["id"]):
+        if not data.code.strip():
+            release_login_limit(bucket)
+            return {"codeNeeded": True}
+        auth_limit("two-step", user["id"], 8)
+        check(twostep.spend(db, user["id"], data.code), 401, "That code isn’t right or was already used. Wait for the next one.")
     result = session(db, user, response, request)
     release_login_limit(bucket)
     release_login_limit(request.state.login_bucket)
@@ -245,7 +256,7 @@ def current(request: Request, db: DB):
         digest(token),
     )
     check(
-        user and user["role"] in ("student", "teacher", "admin") and allowed(user),
+        user and user["role"] in ("student", "teacher", "admin", "parent") and allowed(user),
         401,
         "Please sign in.",
     )
@@ -314,12 +325,12 @@ def change_password(data: PasswordChange, user: Account, db: DB, request: Reques
     release_login_limit(bucket)
 
 
-def new_reset_token(db, user_id):
+def new_reset_token(db, user_id, hours=24):
     """Replace any earlier password link. Only a digest of the token is stored."""
     token = secrets.token_urlsafe(32)
     db.run("DELETE FROM password_resets WHERE user_id=%s", user_id)
     db.run("""INSERT INTO password_resets(user_id,token_digest,created_at,expires_at)
-        VALUES(%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 24 HOUR))""", user_id, digest(token))
+        VALUES(%s,%s,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s HOUR))""", user_id, digest(token), hours)
     return token
 
 

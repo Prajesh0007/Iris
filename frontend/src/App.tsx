@@ -7,7 +7,9 @@ import { LandingHero, WorkspaceGuide } from "./Landing";
 import Account, { PasswordReset, resetToken } from "./Account";
 import Administration, { invitationToken, TeacherInvitation } from "./Administration";
 import { Catalog, Results } from "./Assessments";
+import { CheckedIn, checkInCode } from "./Activities";
 import Dashboard from "./Dashboard";
+import Family, { FamilyInvitation, familyToken } from "./Family";
 import InitialAdminSetup from "./InitialAdminSetup";
 import NotificationCentre, { NotificationBell, useInbox } from "./Notifications";
 import { address, groups, pageFromAddress, pages, primary, type Page } from "./pages";
@@ -40,8 +42,11 @@ function Auth({ done }: { done: (u: User) => void }) {
     [invite, setInvite] = useState(invitationToken);
   const [reset, setReset] = useState(resetToken);
   const [sentTo, setSentTo] = useState("");
+  const [family, setFamily] = useState(familyToken);
+  const [codeNeeded, askCode] = useState(false);
   const { data: config } = useData<{ email: boolean }>("config");
   if (reset) return <PasswordReset token={reset} finish={() => setReset(null)} />;
+  if (family) return <FamilyInvitation token={family} done={done} cancel={() => setFamily(null)} />;
   if (invite) return <TeacherInvitation token={invite} finish={() => { setInvite(null); choose("teacher"); }} />;
   return (
     <main className="access">
@@ -61,6 +66,7 @@ function Auth({ done }: { done: (u: User) => void }) {
                 "auth/" + (create ? "register" : "login"),
                 { ...data, role },
               );
+              if (result.codeNeeded) return askCode(true);
               if (result.pending) {
                 signup(false);
                 setError(
@@ -126,6 +132,7 @@ function Auth({ done }: { done: (u: User) => void }) {
             minLength={create ? 12 : 1}
             placeholder={create ? "At least 12 characters" : undefined}
           />
+          {codeNeeded && !create && <CodeField />}
           {error && <div role="alert">{error}</div>}
           <button type="submit" className="primary" disabled={busy}>
             {busy ? "Please wait…" : create ? "Create account" : "Sign in"}
@@ -182,9 +189,14 @@ function Auth({ done }: { done: (u: User) => void }) {
     </main>
   );
 }
+/** Shown once the password was right and the account also asks for a code. */
+function CodeField() {
+  return <label>Code from your authenticator app<input name="code" autoComplete="one-time-code" autoFocus required minLength={6} maxLength={12} /><small>You can also use one of your backup codes.</small></label>;
+}
 function AdminAuth({ done }: { done: (u: User) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [codeNeeded, askCode] = useState(false);
   return (
     <main className="solo-page">
       <section className="panel stack">
@@ -197,7 +209,9 @@ function AdminAuth({ done }: { done: (u: User) => void }) {
           setError("");
           try {
             const data = Object.fromEntries(new FormData(event.currentTarget));
-            done((await api<{ user: User }>("auth/login", { ...data, role: "admin" })).user);
+            const result = await api<{ user: User; codeNeeded?: boolean }>("auth/login", { ...data, role: "admin" });
+            if (result.codeNeeded) askCode(true);
+            else done(result.user);
           } catch (problem) {
             setError(because(problem));
           } finally {
@@ -206,6 +220,7 @@ function AdminAuth({ done }: { done: (u: User) => void }) {
         }}>
           <label>Email address<input name="email" type="email" autoComplete="username" spellCheck={false} required /></label>
           <PasswordField name="password" label="Password" autoComplete="current-password" minLength={1} />
+          {codeNeeded && <CodeField />}
           {error && <p role="alert">{error}</p>}
           <button type="submit" className="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in as administrator"}</button>
         </form>
@@ -255,6 +270,7 @@ export default function App() {
   const [menu, showMenu] = useState(false);
   const [finding, find] = useState(false);
   const [visit, setVisit] = useState(0);
+  const [scanned, scan] = useState(checkInCode);
   const held = useRef(false);
   held.current = locked;
   const [sessionError, setSessionError] = useState("");
@@ -381,9 +397,10 @@ export default function App() {
     window.dispatchEvent(new Event("signed-out"));
     notifyTabs();
   };
-  if (invitationToken() || resetToken()) return <main className="center stack"><h1>{resetToken() ? "Password link" : "Teacher invitation"}</h1><p>Sign out of your current account before using this link.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
+  if (invitationToken() || resetToken() || familyToken()) return <main className="center stack"><h1>{resetToken() ? "Password link" : familyToken() ? "Parent invitation" : "Teacher invitation"}</h1><p>Sign out of your current account before using this link.</p>{error && <p role="alert">{error}</p>}<button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out and continue</button></main>;
   if (window.location.pathname === "/admin" && user.role !== "admin") return <main className="solo-page"><section className="panel stack"><h1>Administrator sign in</h1><p>You are signed in as a {user.role}. Sign out to use an administrator account.</p><button onClick={() => signOut().catch((problem) => message(problem.message))}>Sign out</button><a href="/">Return to Iris</a></section></main>;
   if (user.role === "admin") return window.location.pathname === "/admin" ? <PhotoProvider><Administration user={user} signOut={signOut} /></PhotoProvider> : <main className="solo-page"><section className="panel stack"><h1>Iris administration</h1><p>Your administrator workspace is at its own address.</p><a href="/admin">Open administration</a></section></main>;
+  if (user.role === "parent") return <Family user={user} signOut={signOut} />;
   const teacher = user.role === "teacher";
   function go(next: Page) {
     showMenu(false);
@@ -455,6 +472,7 @@ export default function App() {
           </Suspense>
         </div>
       </main>
+      {scanned && user.role === "student" && <CheckedIn code={scanned} close={() => scan(null)} />}
       {finding && !locked && <QuickFind go={go} close={() => find(false)} teacher={teacher} />}
     </div>
     </PhotoProvider>

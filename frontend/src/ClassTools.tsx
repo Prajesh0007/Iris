@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { Copy, KeyRound } from "lucide-react";
 import { api, because } from "./api";
 import type { Row } from "./records";
-import { Modal } from "./ui";
+import { Modal, Switch } from "./ui";
 
 const spaced = (code: string) => code.slice(0, 4) + " " + code.slice(4);
 
@@ -27,6 +27,34 @@ export function JoinClass({ joined }: { joined: () => void }) {
       {error && <div role="alert">{error}</div>}
       {said && <p role="status">{said}</p>}
     </form>
+  );
+}
+
+/** Starts the next semester of a class without setting it up again. */
+export function CopyClass({ row, close, done }: { row: Row; close: () => void; done: () => void }) {
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  return (
+    <Modal title={"Copy " + row.name} busy={busy} close={close}>
+      <form className="stack" onSubmit={async (event) => {
+        event.preventDefault();
+        const f = new FormData(event.currentTarget);
+        wait(true); fail("");
+        try {
+          await api(`classes/${row.id}/copy`, { name: f.get("name"), term: f.get("term"), startsOn: f.get("startsOn") || null, endsOn: f.get("endsOn") || null, withStudents: f.has("students") });
+          done();
+        } catch (problem) { fail(because(problem)); wait(false); }
+      }}>
+        <h2>New semester for {row.name}</h2>
+        <p>Copies the details, timetable, grade weights and other teachers. Marks, attendance and work stay with the old class.</p>
+        <label>Class name<input name="name" required maxLength={200} defaultValue={row.name} /></label>
+        <label>Semester<input name="term" required maxLength={80} placeholder="Semester 4" /></label>
+        <div className="split"><label>Starts on (optional)<input type="date" name="startsOn" /></label><label>Ends on (optional)<input type="date" name="endsOn" /></label></div>
+        <Switch name="students" title={`Bring the ${row.students.length} students along`}>Leave this off for a new group, and share a join code instead.</Switch>
+        {error && <div role="alert">{error}</div>}
+        <div className="row"><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy}>Create class</button></div>
+      </form>
+    </Modal>
   );
 }
 

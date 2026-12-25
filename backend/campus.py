@@ -1,5 +1,3 @@
-from base64 import b64decode
-from binascii import Error
 from datetime import UTC, date, datetime, timedelta
 from json import dumps
 from typing import Annotated, Literal
@@ -12,6 +10,7 @@ from pydantic import AwareDatetime, Field, StrictInt, StringConstraints, model_v
 import features
 from auth import Email, Student, Teacher, User
 from exports import csv_response
+from files import decode, image_type
 from normalization import AUDIENCE_TABLES, audience_by_record, replace_class_targets
 from notifications import ids_by_email, send, student_ids
 from db import DB, Description, Model, Title, check, env, iso, uid
@@ -222,14 +221,6 @@ def delete_group(key: str, user: Teacher, db: DB):
     forget(db, key)
 
 
-def scoped(db, user, sql):
-    if user["role"] == "teacher":
-        return db.all(sql)
-    return db.all(
-        sql.replace(" ORDER BY", " WHERE student_email=%s ORDER BY"), user["email"]
-    )
-
-
 @router.get("/attendance")
 def attendance(user: User, db: DB, classId: str = "", email: str = ""):
     """A student's own record. A teacher can ask for one student in one class."""
@@ -317,7 +308,11 @@ def existing_roll(user: Teacher, db: DB, classId: str, date: date, period: int):
     from classroom import on_leave
 
     members = [row["email"] for row in db.all("SELECT email FROM class_members WHERE class_id=%s", classId)]
-    return {"recorded": bool(rows), "statuses": {row["email"]: row["status"] for row in rows}, "topic": topic["topic"] if topic else "",
+    present = [row["email"].lower() for row in db.all(
+        """SELECT u.email FROM checkin_marks m JOIN checkins k ON k.id=m.checkin_id JOIN users u ON u.id=m.user_id
+        WHERE k.class_id=%s AND k.date=%s AND k.period=%s""", classId, date, period,
+    )] if features.ready(db) else []
+    return {"checkedIn": present, "recorded": bool(rows), "statuses": {row["email"]: row["status"] for row in rows}, "topic": topic["topic"] if topic else "",
             "leave": sorted(on_leave(db, members, date))}
 
 
@@ -487,12 +482,6 @@ def visible(db, user, rows, table):
         )
     ]
 
-def image_type(content):
-    for start, kind in ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"GIF8", "image/gif")):
-        if content.startswith(start):
-            return kind
-    return "image/webp" if content[:4] == b"RIFF" and content[8:12] == b"WEBP" else None
-
 
 @router.get("/notices")
 def notices(user: User, db: DB):
@@ -609,16 +598,6 @@ def remove(
         )
     db.run(f"DELETE FROM {table} WHERE id=%s", key)
     forget(db, key)
-
-
-def decode(value):
-    header, _, body = value.partition(",")
-    check(header.startswith("data:") and header.endswith(";base64") and body)
-    try:
-        content = b64decode(body, validate=True)
-    except (Error, ValueError):
-        check(False, 400, "Invalid file data")
-    return content
 
 
 def upload_limit():
@@ -738,13 +717,31 @@ def note(data: Resource, user: Teacher, db: DB):
     return {"ok": True}
 
 
+PAGE = 30
+
+
 @router.get("/tasks")
-def tasks(user: User, db: DB):
+def tasks(user: User, db: DB, older: int | None = None, search: str = ""):
+    """Every assignment that is still open and the latest that are past. Earlier ones come page by page or by name."""
+    check((older is None or 0 <= older <= 100000) and len(search) <= 200, 400, "Invalid page.")
     ready = features.ready(db)
+    now = datetime.now(UTC).isoformat()
+    if search:
+        term = "%" + search.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        found = db.all("SELECT id FROM tasks WHERE LOWER(title) LIKE %s ESCAPE '!' ORDER BY deadline DESC,id", term)
+        ids = [row["id"] for row in visible(db, user, found, "tasks")][:60]
+    else:
+        past = db.all("SELECT id FROM tasks WHERE deadline<%s ORDER BY deadline DESC,id", now)
+        ids = [row["id"] for row in visible(db, user, past, "tasks")][older or 0:(older or 0) + PAGE]
+        if older is None:
+            ids += [row["id"] for row in db.all("SELECT id FROM tasks WHERE deadline>=%s OR deadline IS NULL", now)]
+    if not ids:
+        return []
     fields = "COALESCE(d.kind,'homework') kind,COALESCE(d.maximum,10) maximum,COALESCE(d.allow_late,0) allowLate" if ready else "'homework' kind,10 maximum,0 allowLate"
     rows = db.all(
         f"""SELECT t.id,title,description,deadline,filename,created_by author,{fields} FROM tasks t
-        {"LEFT JOIN task_details d ON d.task_id=t.id" if ready else ""} ORDER BY deadline DESC"""
+        {"LEFT JOIN task_details d ON d.task_id=t.id" if ready else ""}
+        WHERE t.id IN ({",".join(["%s"] * len(ids))}) ORDER BY deadline DESC,t.id""", *ids,
     )
     for row in rows:
         row["allowLate"] = bool(row["allowLate"])
@@ -851,17 +848,37 @@ def submit(data: Work, user: Student, db: DB):
 
 
 @router.get("/task-submissions")
-def work(user: User, db: DB):
+def work(user: User, db: DB, taskId: str = ""):
     graded = features.ready(db)
     fields = "r.score,r.maximum,r.feedback,r.reviewer" if graded else "NULL score,NULL maximum,NULL feedback,NULL reviewer"
     join = "LEFT JOIN work_reviews r ON r.submission_id=s.id" if graded else ""
-    rows = scoped(
-        db,
-        user,
-        f"SELECT s.id,task_id taskId,student_name name,student_email email,filename,submitted_at submitted,{fields} FROM task_submissions s {join} ORDER BY submitted_at DESC",
+    if graded:
+        fields += ",g.name team,(SELECT COUNT(*) FROM file_comments c WHERE c.submission_id=s.id) comments"
+        join += " LEFT JOIN project_groups g ON g.task_id=s.task_id AND g.email=s.student_email"
+    where, params = "1=1", ()
+    if user["role"] == "student":
+        where, params = "s.student_email=%s", (user["email"],)
+        if graded:
+            # One hand-in counts for the whole project group.
+            where = f"({where} OR EXISTS(SELECT 1 FROM project_groups m WHERE m.task_id=s.task_id AND m.name=g.name AND m.email=%s))"
+            params *= 2
+    elif taskId:
+        where, params = "s.task_id=%s", (taskId,)
+    else:
+        # Everything still to grade, and what came in lately. One assignment's older work is asked for by name.
+        where = ("r.submission_id IS NULL OR " if graded else "") + "s.submitted_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 120 DAY)"
+    rows = db.all(
+        f"""SELECT s.id,s.task_id taskId,student_name name,student_email email,filename,submitted_at submitted,{fields}
+        FROM task_submissions s {join} WHERE {where} ORDER BY submitted_at DESC,s.id""", *params,
     )
+    teams = {}
+    if any(row.get("team") for row in rows):
+        ids = list({row["taskId"] for row in rows if row["team"]})
+        for member in db.all(f"SELECT task_id,name,email FROM project_groups WHERE task_id IN ({','.join(['%s'] * len(ids))})", *ids):
+            teams.setdefault((member["task_id"], member["name"]), []).append(member["email"])
     # Sessions run in UTC. Without the marker, browsers read the time as local.
     for row in rows:
+        row["members"] = teams.get((row["taskId"], row.get("team")), [])
         row["submitted"] = row["submitted"].isoformat() + "Z" if row["submitted"] else None
     return rows
 
@@ -890,8 +907,10 @@ def review_work(key: str, data: WorkReview, user: Teacher, db: DB):
         key, data.score, data.maximum, data.feedback, user["name"],
     )
     db.run("UPDATE task_submissions SET status='graded' WHERE id=%s", key)
+    from activities import group_of
+
     send(
-        db, ids_by_email(db, [row["email"]]).values(), "result", "Assignment graded: " + row["title"],
+        db, ids_by_email(db, group_of(db, row["task"], row["email"])).values(), "result", "Assignment graded: " + row["title"],
         f"{data.score} of {data.maximum} points", "Assignments",
     )
 
@@ -899,7 +918,7 @@ def review_work(key: str, data: WorkReview, user: Teacher, db: DB):
 def stored_file(section, key, user, db):
     table = section.replace("-", "_")
     submission = table == "task_submissions"
-    fields = "student_email" if submission else "title"
+    fields = "student_email,task_id" if submission else "title"
     column = "file_data" if table == "notes" else "file_url"
     rows = visible(
         db,
@@ -909,13 +928,15 @@ def stored_file(section, key, user, db):
         ),
         table,
     )
+    from activities import group_of
+
     check(
         rows
         and rows[0]["payload"]
         and (
             not submission
             or user["role"] == "teacher"
-            or rows[0]["student_email"] == user["email"]
+            or user["email"] in group_of(db, rows[0]["task_id"], rows[0]["student_email"])
         ),
         404,
     )

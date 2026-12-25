@@ -23,7 +23,9 @@
     "test:campus": "node --test campus-features.test.mjs",
     "test:email": "node --test email.test.mjs",
     "test:studio": "node --test campus-studio.test.mjs",
-    "test:classwork": "node --test campus-classwork.test.mjs"
+    "test:classwork": "node --test campus-classwork.test.mjs",
+    "test:institute": "node --test institute.test.mjs",
+    "test:screens": "node --test institute-browser.test.mjs"
   },
   "devDependencies": {
     "dotenv": "^17.2.3",

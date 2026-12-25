@@ -6,6 +6,7 @@
 | --- | --- |
 | Administrator | Usage overview, account search and management, teacher invitations, approval, suspension, restoration, role changes between student and teacher, password links, announcements, database update, recent account audit history. |
 | Teacher | Existing teacher workspace and assessment and class operations. |
+| Parent | Reads the results, attendance and assignments of the students an administrator linked. |
 | Student | Existing student workspace and assigned learning activities. |
 
 The server enforces these roles independently of the frontend. Existing academic routes reject administrator sessions. Public registration only creates a student account. The public sign-in shows Student and Teacher; administrators use the separate `/admin` sign-in. A student or teacher who visits `/admin` must sign out before using an administrator account. Admin privileges are created through the one-time setup key or assigned by an authorized operator, outside public registration.
@@ -24,6 +25,10 @@ Set `IRIS_ADMIN_SETUP_KEY` as a Production Secret environment variable in Vercel
 After the database migration and deployment are complete, visit `https://<your-Iris-domain>/admin/setup`. Enter the key, your name, your verified institutional email and a new password. This creates the first administrator account. The setup endpoint closes permanently when an administrator exists, including across concurrent deployment instances. Visit `https://<your-Iris-domain>/admin` to sign in. Remove the setup secret from the Vercel project and redeploy after setup. [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
 
 The setup form is disabled when the secret is absent or shorter than 32 characters, and the page says so. The secret is compared on the server, and the account password is stored as a bcrypt hash. The secret is never included in source files, URLs or responses. If an administrator already exists, use their account to access the dashboard.
+
+## Many accounts at once
+
+Under **Accounts**, tick people and choose **Approve selected** or **Suspend selected**. **Import people** creates approved accounts from spreadsheet cells and gives back one file with a private link for each person. The links are shown once, work once and last 7 days.
 
 ## When a teacher leaves
 

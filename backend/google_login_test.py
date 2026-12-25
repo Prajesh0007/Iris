@@ -47,9 +47,10 @@ class GoogleClaimsTest(TestCase):
             self.assertEqual(failure.exception.status_code, 401)
         self.db.run.assert_not_called()
 
+    @patch("google_login.twostep.enabled", return_value=False)
     @patch("google_login.session", return_value={"user": "signed in"})
     @patch("google_login.verify_claims", return_value=("123456", "t@example.org", "Teacher"))
-    def test_account_decides_the_role(self, _claims, _session):
+    def test_account_decides_the_role(self, _claims, _session, _two_step):
         account = {"id": "1", "email": "t@example.org", "name": "T", "approved": True, "suspended": False}
         self.db.one.return_value = {**account, "role": "teacher"}
         self.assertEqual(login(self.data, self.request, Mock(), self.db), {"user": "signed in"})

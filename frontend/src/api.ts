@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-export type User = { id: string; name: string; email: string; role: "student" | "teacher" | "admin" };
+export type User = { id: string; name: string; email: string; role: "student" | "teacher" | "admin" | "parent" };
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -78,6 +78,38 @@ export function useData<T = any[]>(path: string) {
   return {
     ...(state.path === path ? state : { data: undefined, error: undefined }),
     reload: () => refresh((v) => v + 1),
+  };
+}
+/** A list that arrives with everything current. Older records are added page by page, or found by name on the server. */
+export function usePaged<T extends { id: string }>(path: string, query = "", size = 30) {
+  const base = useData<T[]>(path);
+  const [older, add] = useState<T[]>([]);
+  const [found, find] = useState<T[]>([]);
+  const [pages, turn] = useState(0);
+  const [ended, end] = useState(false);
+  const [busy, wait] = useState(false);
+  const [failure, fail] = useState("");
+  const term = query.trim();
+  useEffect(() => {
+    find([]);
+    // Fewer records than one page means that the browser already has them all.
+    if (term.length < 2 || !base.data || base.data.length < size || ended) return;
+    const timer = setTimeout(() => { api<T[]>(path + "?search=" + encodeURIComponent(term)).then(find, () => {}); }, 350);
+    return () => clearTimeout(timer);
+  }, [term, path, base.data, ended]);
+  const seen = new Set<string>();
+  return {
+    data: base.data && [...base.data, ...older, ...found].filter((row) => !seen.has(row.id) && seen.add(row.id)),
+    error: base.error ?? (failure || undefined),
+    reload: () => { add([]); turn(0); end(false); fail(""); base.reload(); },
+    busy,
+    more: !base.data || base.data.length < size || ended ? undefined : async () => {
+      wait(true); fail("");
+      try {
+        const rows = await api<T[]>(`${path}?older=${(pages + 1) * size}`);
+        add([...older, ...rows]); turn(pages + 1); end(rows.length < size);
+      } catch (problem) { fail(because(problem)); } finally { wait(false); }
+    },
   };
 }
 export async function download(path: string) {

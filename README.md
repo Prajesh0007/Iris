@@ -65,6 +65,12 @@ Questions can be saved to a private **question bank**, copied from a spreadsheet
 
 **Scores and questions** under Manage shows the spread of scores and the average for each question. Results and attendance download as CSV.
 
+**Number** questions accept a margin, **matching** and **ordering** questions can give marks for each right part, and every question can have a picture. Text between dollar signs, such as `$x^2$`, is drawn as a formula.
+
+**Questions for each student** gives everyone a random set from a longer paper. The set follows from the attempt, so it stays the same after a reload. Every question must be worth the same points.
+
+**Correct this answer** under Manage changes a wrong key after students have sat the paper and marks every submission again. Marks a teacher gave stay. Students can ask for one **re-check** of each published result.
+
 ## Classroom tools
 
 - **Overview** is a board each person arranges: drag, resize, add and remove cards, then save. Every move also has a button. The layout is kept with the account.
@@ -86,6 +92,21 @@ Questions can be saved to a private **question bank**, copied from a spreadsheet
 Every teacher sees all classes and can take attendance. Only the teacher who created a class, notice, resource, assignment or event can change or delete it, and only they grade its work. Suspending that teacher opens their items to the others, and an administrator can hand all their work to a colleague.
 
 These tools use tables that are added separately. See "Turning on the campus tools" in [ADMINISTRATION.md](ADMINISTRATION.md). Until then Iris keeps working and hides them.
+
+- **Check-in** shows a code that changes every ten seconds for students to scan with their phone camera. It fills in the roll, which the teacher still saves. A code works for up to 30 seconds, so a student could still send it to a friend: look at the count.
+- **Polls** ask a class one question. Students see the totals after answering, and nobody sees who chose what.
+- **Project groups** hand in once and share a mark. **Comments** can be pinned to a handed-in picture or PDF.
+- **New semester** copies a class with its timetable, weights and teachers, without marks or work.
+- Lists show everything current and the latest 30 that are over (200 for results). **Show older** and the search box reach the rest.
+
+### Privacy, security and languages
+**Two-step sign-in** (Account, or Security for administrators) asks for a code from an authenticator app. Eight backup codes work once each. An administrator can turn it off for someone who lost both. If the only administrator does, delete their row from `two_step` in the database. Accounts with two-step sign-in can't use Google sign-in.
+
+**Your data** downloads everything Iris holds about a person as one JSON file. **Remove my account** asks an administrator. Approving deletes the name, email, photo, notes, messages, files and written answers, and leaves marks and attendance as "Former student". It can't be undone.
+
+**Parents** are invited by an administrator, from the student's row under Accounts. They read that student's results, attendance and assignments and change nothing. They see held results only after release.
+
+**Languages** are Hindi, Tamil and Telugu, in `frontend/src/locales`. Whole texts are looked up as they reach the page, so a text with a number or name inside stays English until it is moved into the lists. Have a speaker check them.
 
 ### Code questions and the compiler
 
@@ -130,7 +151,7 @@ npm test --prefix backend
 npm run test:browser --prefix backend
 ```
 
-`npm run test:unit`, `test:security`, `test:administration`, `test:migration`, `test:upgrade`, `test:campus`, `test:production`, `test:overload` and `test:compatibility` in backend cover the rest. Each suite uses its own port and temporary database, so a few can run at the same time. Set `IRIS_TEST_BUILD=1` to run the browser test against the production bundle with the headers from `vercel.json`.
+`npm run test:unit`, `test:security`, `test:administration`, `test:migration`, `test:upgrade`, `test:campus`, `test:institute`, `test:screens`, `test:production`, `test:overload` and `test:compatibility` in backend cover the rest. Each suite uses its own port and temporary database, so a few can run at the same time. Set `IRIS_TEST_BUILD=1` to run the browser test against the production bundle with the headers from `vercel.json`.
 
 For an Express upgrade, stop the old service before starting Uvicorn on the same port. The old Node server bundle is no longer used.
 
@@ -229,13 +250,12 @@ the migration version, not just the connection.
 Persistent servers retain their background cleanup task. A serverless instance
 finishes expired attempts, removes old sessions and adds any missing campus
 tables as it starts, and reconciles expired attempts when an authorized student
-or teacher opens the catalog, progress or results. For cleanup at fixed times,
-configure a scheduled GET to /api/internal/maintenance and provision
-CRON_SECRET as an environment secret. The endpoint requires an exact
-Authorization: Bearer token and is disabled when the secret is absent.
-Select a scheduling interval compatible with the deployment plan and
-assessment deadlines. Each invocation processes up to 100 pending attempts.
-No scheduler or production secret is provisioned by this repository change.
+or teacher opens the catalog, progress or results. Once a day the
+schedule in vercel.json calls GET /api/internal/maintenance, which also sends the
+reminders for the next 24 hours. Set CRON_SECRET (16 random characters or more) to
+accept only calls with that bearer token. Without it the address still works, at most
+six times an hour, because it only does work that is already due.
+Each invocation processes up to 100 pending attempts.
 
 The application exposes the current file upload limit through /api/config.
 Vercel uses 3 MB raw files to keep the encoded JSON under its standard

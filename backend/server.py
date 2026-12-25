@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+import activities
 import administration
 import assessments
 import auth
@@ -18,16 +19,20 @@ import campus
 import classroom
 import compiler
 import dashboard
+import family
 import features
 import google_login
 import gradebook
 import interviews
 import mail
+import marking
 import notebook
 import notifications
 import photos
+import privacy
 import push
 import reminders
+import twostep
 from auth import Account
 from db import DB, Database, DatabaseUnavailable, check, engine, migrate
 from normalization import VERSION
@@ -103,9 +108,15 @@ app = FastAPI(
 )
 for routes in (
     auth.router,
+    twostep.router,
     google_login.router,
     notifications.router,
     notebook.router,
+    # Before assessments and campus, whose addresses match any two or three parts.
+    marking.router,
+    activities.router,
+    family.router,
+    privacy.router,
     assessments.router,
     bank.router,
     # Before campus, whose delete route matches any two-part address.
@@ -154,13 +165,16 @@ def available_features(user: Account, db: DB):
 
 @app.get("/api/internal/maintenance")
 def scheduled_maintenance(request: Request):
-    # Vercel sends the configured cron secret as a bearer token. The route
-    # is deliberately disabled until the operator provisions the secret.
+    # Called once a day by the schedule in vercel.json. With CRON_SECRET set, Vercel sends it
+    # as a bearer token and nobody else gets in. Without it the work still runs: it only does
+    # what is already due and repeats nothing, so the limit is there to stop someone wasting time.
     secret = os.getenv("CRON_SECRET")
-    check(secret, 503, "Scheduled maintenance is not configured.")
-    supplied = request.headers.get("authorization", "")
-    expected = f"Bearer {secret}"
-    check(secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")), 401, "Unauthorized")
+    if secret:
+        supplied = request.headers.get("authorization", "")
+        expected = f"Bearer {secret}"
+        check(secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")), 401, "Unauthorized")
+    else:
+        auth.auth_limit("maintenance", "", 6, 3600)
     processed = sweep(True)
     remind()
     return {"processed": processed}
@@ -254,7 +268,7 @@ async def protect(request: Request, call_next):
                 else 4096
                 if path.startswith("/api/auth/")
                 else campus.upload_body_limit()
-                if path in ("/api/notes", "/api/task-submissions") or path.startswith("/api/tasks")
+                if path in ("/api/notes", "/api/task-submissions", "/api/question-bank") or path.startswith(("/api/tasks", "/api/exams"))
                 else 1048576
             )
             length = headers.get("content-length", "")

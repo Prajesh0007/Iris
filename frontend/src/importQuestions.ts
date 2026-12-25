@@ -32,6 +32,26 @@ function cells(text: string) {
   return rows.map((row) => row.map((cell) => cell.trim())).filter((row) => row.some(Boolean));
 }
 
+export type Person = { name: string; email: string; role: "student" | "teacher" };
+export const peopleTemplate = "Name,Email,Role\r\nAda Lovelace,ada@school.example,Student\r\nAlan Turing,alan@school.example,Teacher";
+
+export function readPeople(text: string): { people: Person[]; problems: string[] } {
+  const [head = [], ...rows] = cells(text.replace(/^\uFEFF/, ""));
+  const column = (pattern: RegExp) => head.findIndex((name) => pattern.test(name.toLowerCase()));
+  const at = { name: column(/^(full )?name|^student/), email: column(/mail/), role: column(/^role|^type/) };
+  if (at.name < 0 || at.email < 0) return { people: [], problems: ["The first row must name the columns, and two of them must be called Name and Email."] };
+  const people = new Map<string, Person>(), problems: string[] = [];
+  rows.forEach((row, n) => {
+    const name = row[at.name] ?? "", email = (row[at.email] ?? "").toLowerCase(), role = (at.role < 0 ? "" : row[at.role] ?? "").toLowerCase();
+    if (!name) problems.push(`Row ${n + 2}: the name is empty.`);
+    else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) problems.push(`Row ${n + 2}: “${email}” isn’t an email address.`);
+    else if (role && !/^(student|teacher)s?$/.test(role)) problems.push(`Row ${n + 2}: the role must be student or teacher.`);
+    else if (people.has(email)) problems.push(`Row ${n + 2}: ${email} is listed twice.`);
+    else people.set(email, { name: name.slice(0, 200), email, role: role.startsWith("teacher") ? "teacher" : "student" });
+  });
+  return { people: [...people.values()], problems };
+}
+
 export function readQuestions(text: string): { questions: Imported[]; problems: string[] } {
   const [head = [], ...rows] = cells(text.replace(/^\uFEFF/, ""));
   const names = head.map((name) => name.toLowerCase());

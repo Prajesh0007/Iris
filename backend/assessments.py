@@ -1,6 +1,8 @@
+import math
 import re
 import time
-from datetime import UTC, datetime
+from base64 import b64encode
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from itertools import combinations
 from json import dumps
@@ -14,6 +16,7 @@ from pydantic import AwareDatetime, Field, StrictInt, model_validator
 
 import features
 from auth import Email, Student, Teacher, User, auth_limit
+from files import decode, image_type
 from exports import csv_response
 from normalization import (
     class_target_refs,
@@ -44,8 +47,17 @@ class GuidePart(Model):
     points: StrictInt = Field(ge=1, le=100)
 
 
+class Pair(Model):
+    left: Title
+    right: Title
+
+
+# Marked by Iris. Written and code answers wait for a teacher.
+AUTOMATIC = ("mcq", "multiple", "exact", "number", "matching", "ordering")
+
+
 class Question(Model):
-    type: Literal["mcq", "multiple", "exact", "written", "coding"]
+    type: Literal["mcq", "multiple", "exact", "number", "matching", "ordering", "written", "coding"]
     questionText: str = Field(min_length=1, max_length=5000)
     points: StrictInt = Field(ge=1, le=100)
     options: list[Title] | None = Field(default=None, min_length=2, max_length=6)
@@ -55,6 +67,14 @@ class Question(Model):
     )
 
     exactAnswer: Title | None = None
+    numberAnswer: float | None = Field(default=None, ge=-1e15, le=1e15)
+    # How far from the answer still counts as right.
+    tolerance: float = Field(default=0, ge=0, le=1e15)
+    pairs: list[Pair] | None = Field(default=None, min_length=2, max_length=8)
+    # In the right order. Students see them mixed.
+    items: list[Title] | None = Field(default=None, min_length=2, max_length=8)
+    # A data address. The builder redraws pictures small enough for this.
+    image: str | None = Field(default=None, max_length=700_000)
     difficulty: Literal["foundation", "intermediate", "advanced"] = "foundation"
     category: str = Field(default="", max_length=120)
     scoring: Literal["exact", "partial"] = "exact"
@@ -76,9 +96,18 @@ class Question(Model):
             raise ValueError("Provide a prompt")
         if (self.type == "exact") != (self.exactAnswer is not None):
             raise ValueError("Provide an exact answer for short-answer questions.")
-        if self.scoring == "partial" and self.type != "multiple":
+        if (self.type == "number") != (self.numberAnswer is not None) or (self.tolerance and self.type != "number"):
+            raise ValueError("Provide a number, and a margin only for number questions.")
+        if (self.type == "matching") != (self.pairs is not None) or (self.type == "ordering") != (self.items is not None):
+            raise ValueError("Provide pairs for matching questions and items for ordering questions.")
+        for texts in ([p.left for p in self.pairs or []], [p.right for p in self.pairs or []], self.items or []):
+            if len(texts) != len(set(texts)):
+                raise ValueError("Use different text for each pair or item.")
+        if self.image and not image_type(decode(self.image)):
+            raise ValueError("Choose a picture.")
+        if self.scoring == "partial" and self.type not in ("multiple", "matching", "ordering"):
             raise ValueError(
-                "Partial scoring applies only to multiple-answer questions."
+                "Partial scoring applies only to multiple-answer, matching and ordering questions."
             )
         if self.penalty > self.points or (
             self.penalty and self.type in ("written", "coding")
@@ -124,6 +153,8 @@ class Exam(Model):
     startTime: AwareDatetime | None
     classId: Title | None
     questions: list[Question] = Field(min_length=1, max_length=50)
+    # Give each student this many of the questions, chosen at random.
+    drawCount: StrictInt | None = Field(default=None, ge=1, le=49)
     publicationState: Literal["draft", "published"] = "published"
     shuffleQuestions: bool = False
     passPercent: StrictInt = Field(default=60, ge=0, le=100)
@@ -139,6 +170,10 @@ class Exam(Model):
     def validate_window(self):
         if self.closesAt and self.startTime and self.closesAt <= self.startTime:
             raise ValueError("The closing time must be after the opening time.")
+        if self.drawCount and self.drawCount >= len(self.questions):
+            raise ValueError("Write more questions than each student gets.")
+        if self.drawCount and len({question.points for question in self.questions}) > 1:
+            raise ValueError("Give every question the same points, so each student's paper is worth the same.")
         if self.practice and (self.kind != "exam" or self.holdResults or self.trackFocus or self.accessCode):
             raise ValueError("A practice test can't have an access code, hidden scores or page tracking.")
         return self
@@ -162,10 +197,13 @@ def code_bytes(code):
 
 def save_policy(db, exam_id, data):
     code = data.accessCode.strip() if data.accessCode is not None else None
-    if data.closesAt or data.holdResults or data.trackFocus or data.practice or code:
+    if data.closesAt or data.holdResults or data.trackFocus or data.practice or data.drawCount or code:
         features.require(db)
     if not features.ready(db):
         return
+    db.run("DELETE FROM exam_draws WHERE exam_id=%s", exam_id)
+    if data.drawCount:
+        db.run("INSERT INTO exam_draws(exam_id,amount) VALUES(%s,%s)", exam_id, data.drawCount)
     if data.practice:
         db.run("INSERT IGNORE INTO practice_papers(exam_id) VALUES(%s)", exam_id)
     else:
@@ -205,9 +243,34 @@ def validate_class(db, class_id):
         )
 
 
+def own_key(q):
+    """The answer to a number, matching or ordering question, as it is stored."""
+    fields = {"number": ("numberAnswer", "tolerance"), "matching": ("pairs",), "ordering": ("items",)}
+    return {field: q[field] for field in fields.get(q["type"], ())}
+
+
+def mixed(q):
+    """What the student picks from, in an order that depends on the texts and never on the right answer."""
+    texts = [pair["right"] for pair in q["pairs"]] if q["type"] == "matching" else q["items"]
+    return sorted(texts, key=lambda text: sha256((q["id"] + text).encode()).digest())
+
+
+def drawn(questions, key, amount):
+    """One attempt's own set. The same attempt always gets the same questions, so nothing has to be stored."""
+    if not amount:
+        return questions
+    chosen = sorted((q["id"] for q in questions), key=lambda question: sha256((key + "draw" + question).encode()).digest())[:amount]
+    return [q for q in questions if q["id"] in chosen]
+
+
+def draw_count(db, exam_id):
+    row = features.ready(db) and db.one("SELECT amount FROM exam_draws WHERE exam_id=%s", exam_id)
+    return row["amount"] if row else None
+
+
 def save_questions(db, exam_id, questions):
-    rows, options, keys, correct, code, guides = [], [], [], [], [], []
-    if any(question.language or question.guide for question in questions):
+    rows, options, keys, correct, code, guides, extras = [], [], [], [], [], [], []
+    if any(q.language or q.guide or q.image or q.type in ("number", "matching", "ordering") for q in questions):
         features.require(db)
     for position, question in enumerate(questions):
         key = uid()
@@ -230,6 +293,8 @@ def save_questions(db, exam_id, questions):
             code.append((key, question.language, question.starter, dumps([test.model_dump() for test in question.tests])))
         if question.guide:
             guides.append((key, dumps([part.model_dump() for part in question.guide])))
+        if question.image or question.type in ("number", "matching", "ordering"):
+            extras.append((key, decode(question.image) if question.image else None, dumps(own_key(question.model_dump()))))
         if question.type in ("mcq", "multiple", "exact"):
             indexes = (
                 [question.correctOptionIndex]
@@ -251,12 +316,14 @@ def save_questions(db, exam_id, questions):
         ("INSERT INTO assessment_correct_options(question_id,position) VALUES(%s,%s)", correct),
         ("INSERT INTO question_code(question_id,language,starter,tests) VALUES(%s,%s,%s,%s)", code),
         ("INSERT INTO question_guides(question_id,parts) VALUES(%s,%s)", guides),
+        ("INSERT INTO question_extras(question_id,image,answer_key) VALUES(%s,%s,%s)", extras),
     ):
         if values:
             db.conn.exec_driver_sql(sql, values)
 
 
-def read_questions(db, exam):
+def read_questions(db, exam, pictures=False):
+    """Pictures are only read when someone will see them, because answers are saved every few seconds."""
     if exam["questions"] is not None:
         # Legacy exams keep their original IDs and answer snapshots.
         return parse(exam["questions"])
@@ -297,7 +364,20 @@ def read_questions(db, exam):
             exam["id"],
         )
     } if any(row["type"] in ("written", "coding") for row in rows) and features.ready(db) else {}
+    extras = {
+        row["question_id"]: row
+        for row in db.all(
+            f"""SELECT x.question_id,x.answer_key,{"x.image" if pictures else "NULL image"} FROM question_extras x
+            JOIN assessment_questions q ON q.id=x.question_id WHERE q.exam_id=%s""",
+            exam["id"],
+        )
+    } if features.ready(db) else {}
     for row in rows:
+        if row["id"] in extras:
+            row.update(parse(extras[row["id"]]["answer_key"]))
+            image = extras[row["id"]]["image"]
+            if image:
+                row["image"] = f"data:{image_type(image)};base64,{b64encode(image).decode()}"
         if row["id"] in guides:
             row["guide"] = guides[row["id"]]
         if row["id"] in code:
@@ -395,7 +475,8 @@ def exam_detail(db, row):
         "publicationState": row["publication_state"],
         "shuffleQuestions": bool(row["shuffle_questions"]),
         "passPercent": row["pass_percent"],
-        "questions": read_questions(db, row),
+        "questions": read_questions(db, row, True),
+        "drawCount": draw_count(db, row["id"]),
         "editable": not db.one(
             "SELECT id FROM attempts WHERE exam_id=%s LIMIT 1", row["id"]
         ),
@@ -445,8 +526,13 @@ def duplicate(key: str, user: Teacher, db: DB):
     return create(Exam.model_validate(detail), user, db)
 
 
+PAGE = 30
+
+
 @router.get("/exams")
-def catalog(user: User, db: DB):
+def catalog(user: User, db: DB, older: int | None = None, search: str = ""):
+    """Everything current and the latest of what is over. Older papers are asked for page by page or by name."""
+    check((older is None or 0 <= older <= 100000) and len(search) <= 200, 400, "Invalid page.")
     expire_visible(db, user)
     teacher = user["role"] == "teacher"
     policies = features.ready(db)
@@ -473,16 +559,30 @@ def catalog(user: User, db: DB):
         else """owner_id IS NOT NULL AND publication_state='published' AND (e.target_classes IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM exams_class_targets t WHERE t.record_id=e.id) OR EXISTS(
     SELECT 1 FROM exams_class_targets t JOIN class_members m ON m.class_id=t.class_id WHERE t.record_id=e.id AND m.email=%s)))"""
     )
-    rows = db.all(
-        f"""SELECT e.id,title,subject,description,kind,e.owner_id=%s mine,duration_minutes durationMinutes,start_time startTime,author,e.publication_state publicationState,COALESCE(JSON_LENGTH(questions),(SELECT COUNT(*) FROM assessment_questions q WHERE q.exam_id=e.id)) count,a.deadline,a.finished,{extra}
-    FROM exams e LEFT JOIN attempts a ON a.exam_id=e.id AND a.user_id=%s {join}
-    WHERE (archived=0 OR a.finished=0) AND {scope} ORDER BY created_at DESC""",
-        user["id"],
-        *before,
-        user["id"],
-        *before[:1],
-        *params,
+    # Over: finished by this student, closed, or for a teacher published months ago with nobody still writing.
+    closed = "COALESCE(" + ("GREATEST(p.closes_at,COALESCE(w.open_until,0))" if not teacher else "p.closes_at") + f"<{now()},0)" if policies else "0"
+    over = (
+        f"""publication_state='published' AND NOT EXISTS(SELECT 1 FROM attempts n WHERE n.exam_id=e.id AND n.finished=0)
+        AND ({closed} OR e.created_at<'{(datetime.now(UTC) - timedelta(days=120)).isoformat()}')"""
+        if teacher else f"(COALESCE(a.finished,0)=1 OR (a.id IS NULL AND {closed}))"
     )
+    tail, page = "", ()
+    if search:
+        tail, page = "LIMIT 60", ()
+        term = "%" + search.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        scope, params = scope + " AND (LOWER(title) LIKE %s ESCAPE '!' OR LOWER(subject) LIKE %s ESCAPE '!')", (*params, term, term)
+    elif older is not None:
+        scope, tail, page = f"{scope} AND {over}", "LIMIT %s OFFSET %s", (PAGE, older)
+    rows = [] if older is None and not search else None
+    query = f"""SELECT e.id,title,subject,description,kind,e.owner_id=%s mine,duration_minutes durationMinutes,start_time startTime,author,e.publication_state publicationState,COALESCE(JSON_LENGTH(questions),(SELECT COUNT(*) FROM assessment_questions q WHERE q.exam_id=e.id)) count,a.deadline,a.finished,{extra}
+    FROM exams e LEFT JOIN attempts a ON a.exam_id=e.id AND a.user_id=%s {join}
+    WHERE (archived=0 OR a.finished=0) AND {scope} """
+    values = (user["id"], *before, user["id"], *before[:1], *params)
+    if rows is None:
+        rows = db.all(query + "ORDER BY created_at DESC,e.id " + tail, *values, *page)
+    else:
+        rows = db.all(query + f"AND NOT ({over}) ORDER BY created_at DESC,e.id", *values)
+        rows += db.all(query + f"AND {over} ORDER BY created_at DESC,e.id LIMIT {PAGE}", *values)
     for row in rows:
         row["best"] = None if row["best"] is None else int(row["best"])
     return rows
@@ -629,7 +729,9 @@ class Start(Model):
 
 
 def for_student(q):
-    return {k: q[k] for k in ("id", "type", "questionText", "points", "options", "language", "starter") if k in q} | (
+    return {k: q[k] for k in ("id", "type", "questionText", "points", "options", "language", "starter", "image") if k in q} | (
+        {"left": [pair["left"] for pair in q["pairs"]]} if q["type"] == "matching" else {}
+    ) | ({"choices": mixed(q)} if q["type"] in ("matching", "ordering") else {}) | (
         # Students see the sample tests and only how many others there are.
         {
             "tests": [test for test in q["tests"] if not test["hidden"]],
@@ -675,7 +777,7 @@ def start(key: str, data: Start, user: Student, db: DB):
         409,
         "Attempt closed. Refresh results shortly.",
     )
-    questions = [for_student(q) for q in read_questions(db, exam)]
+    questions = [for_student(q) for q in drawn(read_questions(db, exam, True), a["id"], draw_count(db, key))]
     if exam["shuffle_questions"]:
         questions.sort(key=lambda q: sha256((a["id"] + q["id"]).encode()).digest())
     return {
@@ -731,7 +833,7 @@ AnswerMap = Annotated[
         str,
         Annotated[str, Field(max_length=12000)]
         | StrictInt
-        | Annotated[list[StrictInt], Field(max_length=6)],
+        | Annotated[list[StrictInt], Field(max_length=8)],
     ],
     Field(max_length=50),
 ]
@@ -754,12 +856,44 @@ def validate_answers(questions, saved):
                 and all(0 <= choice < len(q["options"]) for choice in answer),
                 message="Provide distinct valid option indexes.",
             )
+        elif q["type"] in ("matching", "ordering") and answer is not None:
+            size = len(q.get("pairs") or q.get("items"))
+            # A pair that is still open is -1. Two may share a choice while a student is deciding.
+            check(
+                isinstance(answer, list) and len(answer) == size and all(-1 <= choice < size for choice in answer)
+                and (q["type"] == "matching" or sorted(answer) == list(range(size))),
+                message="Provide one valid choice for each item.",
+            )
         elif answer is not None:
             check(
                 (type(answer) is int and 0 <= answer < len(q["options"]))
                 if q["type"] == "mcq"
                 else isinstance(answer, str)
             )
+
+
+def close_enough(answer, q):
+    try:
+        value = float(answer)
+    except ValueError:
+        return False
+    # The last part forgives how computers round decimals such as 0.1 + 0.2.
+    return math.isfinite(value) and abs(value - q["numberAnswer"]) <= q["tolerance"] + 1e-9 * max(1, abs(q["numberAnswer"]))
+
+
+def expected(q):
+    """The right answer as text, for an answer key."""
+    if q["type"] == "exact":
+        return q["exactAnswer"]
+    if q["type"] == "number":
+        return f"{q['numberAnswer']:g}" + (f" (within {q['tolerance']:g})" if q["tolerance"] else "")
+    if q["type"] == "matching":
+        return "\n".join(f"{pair['left']} → {pair['right']}" for pair in q["pairs"])
+    if q["type"] == "ordering":
+        return "\n".join(f"{n}. {item}" for n, item in enumerate(q["items"], 1))
+    if q["type"] in ("mcq", "multiple"):
+        return "\n".join(q["options"][n] for n in q.get("correctOptionIndexes") or [q["correctOptionIndex"]])
+    return None
 
 
 def grade(questions, saved):
@@ -787,11 +921,29 @@ def grade(questions, saved):
             if partly:
                 earned = q["points"] * len(selected) // len(expected)
             answer = "\n".join(q["options"][index] for index in sorted(selected))
+        elif q["type"] == "number":
+            answer = (answer or "").strip()
+            correct = close_enough(answer, q)
+            earned = q["points"] if correct else 0
+        elif q["type"] in ("matching", "ordering"):
+            choices = mixed(q)
+            given = [choices[n] if n >= 0 else "" for n in answer or []]
+            wanted = [pair["right"] for pair in q["pairs"]] if q["type"] == "matching" else q["items"]
+            right = sum(a == b for a, b in zip(given, wanted))
+            correct = right == len(wanted)
+            earned = q["points"] if correct else 0
+            partly = q["scoring"] == "partial" and right > 0 and not correct
+            if partly:
+                earned = q["points"] * right // len(wanted)
+            answer = "" if not any(given) else "\n".join(
+                f"{pair['left']} → {text or 'no answer'}" for pair, text in zip(q["pairs"], given)
+            ) if q["type"] == "matching" else "\n".join(f"{n}. {text}" for n, text in enumerate(given, 1))
         # A partly right answer can round down to nothing, but it is not a wrong answer.
         if earned == 0 and answer and not correct and not partly:
             earned = -q.get("penalty", 0)
         details.append(
             {
+                "id": q["id"],
                 "question": q["questionText"],
                 "type": q["type"],
                 "answer": answer or "",
@@ -823,7 +975,7 @@ def write(
         )
     saved = read_attempt_answers(db, a["id"]) if expired else values
     exam = db.one("SELECT id,questions,title,kind,owner_id FROM exams WHERE id=%s", a["exam_id"])
-    questions = read_questions(db, exam)
+    questions = drawn(read_questions(db, exam), a["id"], draw_count(db, a["exam_id"]))
     question_ids = {q["id"] for q in questions}
     validate_answers(questions, saved)
     if review_flags is not None and not expired:
@@ -916,19 +1068,32 @@ def visibility(db, user):
     return exam_scope(db, user) if user["role"] == "teacher" else ("candidate_email=%s", (user["email"],))
 
 
+RESULTS = 200
+
+
 @router.get("/submissions")
-def results(user: User, db: DB):
+def results(user: User, db: DB, older: int = 0):
+    """The latest results, and everything a teacher still has to mark or answer. Earlier ones come page by page."""
+    check(0 <= older <= 1000000, 400, "Invalid page.")
     expire_visible(db, user)
     scope, params = visibility(db, user)
     policies = features.ready(db)
     held = "COALESCE(p.held AND p.released_at IS NULL,0) held,o.submission_id IS NOT NULL replaced" if policies else "0 held,0 replaced"
     join = "LEFT JOIN exam_policies p ON p.exam_id=e.id LEFT JOIN replaced_submissions o ON o.submission_id=s.id" if policies else ""
-    rows = db.all(
-        f"""SELECT s.id,s.exam_id examId,exam_title title,e.kind,e.subject,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent,{held}
-    FROM submissions s JOIN exams e ON e.id=s.exam_id {join} WHERE {scope} ORDER BY submitted_at DESC""",
-        *params,
-    )
+    if policies:
+        held += ",k.message question,k.reply,k.answered_at answered"
+        join += " LEFT JOIN rechecks k ON k.submission_id=s.id"
+    query = f"""SELECT s.id,s.exam_id examId,exam_title title,e.kind,e.subject,candidate_name name,candidate_email email,status,score,max_score maximum,submitted_at submittedAt,feedback,e.pass_percent passPercent,{held}
+    FROM submissions s JOIN exams e ON e.id=s.exam_id {join} WHERE {scope}"""
+    order = " ORDER BY submitted_at DESC,s.id"
+    rows = db.all(query + order + " LIMIT %s OFFSET %s", *params, RESULTS, older)
+    if not older and len(rows) == RESULTS and user["role"] == "teacher":
+        waiting = " AND (status='Pending review'" + (" OR (k.message IS NOT NULL AND k.answered_at IS NULL)" if policies else "") + ")"
+        shown = {row["id"] for row in rows}
+        rows += [row for row in db.all(query + waiting + order, *params) if row["id"] not in shown]
     for row in rows:
+        asked, reply, answered = row.pop("question", None), row.pop("reply", ""), row.pop("answered", None)
+        row["recheck"] = {"message": asked, "reply": reply, "answered": bool(answered)} if asked else None
         row.update(held=bool(row["held"]), replaced=bool(row["replaced"]))
         if row["held"] and user["role"] == "student":
             row.update(status="Awaiting release", score=None, feedback=None)
@@ -973,7 +1138,7 @@ def review(key: str, data: Review, user: Teacher, db: DB):
     answers = detail(key, user, db)
     check(len(answers) == len(data.points) and data.feedback.strip())
     for q, p in zip(answers, data.points):
-        if q["type"] in ("mcq", "multiple", "exact"):
+        if q["type"] in AUTOMATIC:
             check(p == q["earned"])
         else:
             check(0 <= p <= q["points"])
@@ -1043,14 +1208,19 @@ def exam_submissions(db, key, user):
         ORDER BY s.submitted_at LIMIT 2000""",
         key,
     )
+    questions = read_questions(db, db.one("SELECT id,questions FROM exams WHERE id=%s", key))
     for row in rows:
-        row["answers"] = parse(row["answers"]) or []
-    return exam, rows
+        # Older results hold every question in authoring order and no question ids.
+        row["answers"] = {
+            answer.get("id") or (questions[n]["id"] if n < len(questions) else n): answer
+            for n, answer in enumerate(parse(row["answers"]) or [])
+        }
+    return exam, rows, questions
 
 
 @router.get("/exams/{key}/analytics")
 def analytics(key: str, user: Teacher, db: DB):
-    exam, rows = exam_submissions(db, key, user)
+    exam, rows, paper = exam_submissions(db, key, user)
     started = db.one("SELECT COUNT(*) total FROM attempts WHERE exam_id=%s AND user_id IS NOT NULL", key)["total"]
     graded = [row for row in rows if row["status"] == "Graded" and row["maximum"]]
     scores = [row["score"] * 100 / row["maximum"] for row in graded]
@@ -1058,15 +1228,16 @@ def analytics(key: str, user: Teacher, db: DB):
     for score in scores:
         distribution[min(9, int(score // 10))] += 1
     questions = []
-    # Every submission stores the same questions in authoring order.
-    for index, question in enumerate(rows[0]["answers"] if rows else []):
-        answers = [row["answers"][index] for row in rows if index < len(row["answers"])]
+    for question in paper if rows else []:
+        # With random questions, only some students were asked this one.
+        answers = [row["answers"][question["id"]] for row in rows if question["id"] in row["answers"]]
         marked = [a for a in answers if a["earned"] is not None]
         questions.append(
             {
-                "question": question["question"],
+                "question": question["questionText"],
                 "type": question["type"],
                 "points": question["points"],
+                "asked": len(answers),
                 "answered": sum(bool(a["answer"]) for a in answers),
                 "marked": len(marked),
                 "averagePercent": percent(sum(max(0, a["earned"]) for a in marked), question["points"] * len(marked)),
@@ -1091,17 +1262,16 @@ def analytics(key: str, user: Teacher, db: DB):
 
 @router.get("/exams/{key}/export")
 def export(key: str, user: Teacher, db: DB):
-    exam, rows = exam_submissions(db, key, user)
-    count = max((len(row["answers"]) for row in rows), default=0)
+    exam, rows, questions = exam_submissions(db, key, user)
     return csv_response(
         exam["title"] + " results.csv",
         ["Name", "Email", "Status", "Score", "Maximum", "Percent", "Submitted (UTC)", "Times left page"]
-        + [f"Q{index + 1}" for index in range(count)],
+        + [f"Q{index + 1}" for index in range(len(questions) if rows else 0)],
         [
             [
                 row["name"], row["email"], row["status"], row["score"], row["maximum"],
                 percent(row["score"] or 0, row["maximum"]), row["submittedAt"], row["departures"],
-                *[answer["earned"] for answer in row["answers"]],
+                *[row["answers"].get(question["id"], {}).get("earned") for question in questions],
             ]
             for row in rows
         ],
@@ -1115,7 +1285,7 @@ def practise(key: str, user: Student, db: DB):
     check(is_practice(db, key), 404, "This is not a practice test.")
     closes = read_policy(db, key)["closes_at"]
     check(not closes or now() < closes, 403, "This assessment has closed.")
-    questions = [for_student(q) for q in read_questions(db, exam)]
+    questions = [for_student(q) for q in drawn(read_questions(db, exam, True), uid(), draw_count(db, key))]
     if exam["shuffle_questions"]:
         shuffle(questions)
     return {"title": exam["title"], "questions": questions}
@@ -1123,6 +1293,8 @@ def practise(key: str, user: Student, db: DB):
 
 class Practice(Model):
     answers: AnswerMap
+    # The questions this try was made of, when they are chosen at random.
+    asked: list[str] | None = Field(default=None, min_length=1, max_length=50)
 
 
 @router.post("/exams/{key}/practice")
@@ -1130,15 +1302,12 @@ def check_practice(key: str, data: Practice, user: Student, db: DB):
     auth_limit("practice", user["id"], 120, 3600)
     practise(key, user, db)
     questions = read_questions(db, db.one("SELECT id,questions FROM exams WHERE id=%s", key))
+    if data.asked and draw_count(db, key):
+        questions = [q for q in questions if q["id"] in data.asked]
     validate_answers(questions, data.answers)
     details = grade(questions, data.answers)
     for q, result in zip(questions, details):
-        result["id"] = q["id"]
-        result["expected"] = (
-            q["exactAnswer"] if q["type"] == "exact"
-            else "\n".join(q["options"][n] for n in q.get("correctOptionIndexes") or [q["correctOptionIndex"]])
-            if q["type"] in ("mcq", "multiple") else None
-        )
+        result["expected"] = expected(q)
         # Hidden tests stay with the teacher, who may use the question in a real exam.
         result["tests"] = [test for test in result.get("tests", []) if not test["hidden"]]
     marked = [result for result in details if result["earned"] is not None]
@@ -1183,12 +1352,12 @@ def fingerprint(code, language):
     return {tuple(tokens[n:n + 6]) for n in range(len(tokens) - 5)}
 
 
-def alike(rows, index, starter, language):
+def alike(rows, question, starter, language):
     """Pairs of answers to one question that share most of their structure."""
     given = fingerprint(starter or "", language)
     prints = []
     for row in rows:
-        answer = row["answers"][index]["answer"] if index < len(row["answers"]) else ""
+        answer = row["answers"].get(question, {}).get("answer", "")
         marks = fingerprint(answer, language) - given
         # Very short programs look alike because there is only one way to write them.
         if len(marks) >= 20:
@@ -1207,9 +1376,8 @@ def alike(rows, index, starter, language):
 @router.get("/exams/{key}/similar")
 def similar(key: str, user: Teacher, db: DB):
     """Code answers that look alike, for the teacher to judge. Nothing is stored and no mark changes."""
-    exam, rows = exam_submissions(db, key, user)
-    questions = read_questions(db, db.one("SELECT id,questions FROM exams WHERE id=%s", exam["id"]))
+    _, rows, questions = exam_submissions(db, key, user)
     return [
-        {"question": q["questionText"], "language": q["language"], "pairs": alike(rows, index, q["starter"], q["language"])}
-        for index, q in enumerate(questions) if q["type"] == "coding" and q.get("language")
+        {"question": q["questionText"], "language": q["language"], "pairs": alike(rows, q["id"], q["starter"], q["language"])}
+        for q in questions if q["type"] == "coding" and q.get("language")
     ]

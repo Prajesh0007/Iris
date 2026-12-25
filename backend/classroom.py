@@ -9,8 +9,9 @@ from pydantic import Field, StrictInt, StringConstraints, model_validator
 
 import features
 from auth import Email, Student, Teacher, User, auth_limit
-from campus import Short, check_owner, decode, image_type, locked_ids, own, visible
-from db import DB, Model, check, uid
+from campus import Short, check_owner, locked_ids, own, visible
+from db import DB, Model, Title, check, uid
+from files import decode, image_type
 from notifications import ids_by_email, send, send_grouped
 
 router = APIRouter()
@@ -71,6 +72,39 @@ def join(data: Join, user: Student, db: DB):
         send_grouped(db, teacher, "joined:" + group["id"][:60], "account",
                      lambda n: f"{n} student{'s' if n > 1 else ''} joined {group['name']}", "Classes")
     return {"name": group["name"]}
+
+
+class Copy(Model):
+    name: Title
+    term: Short(80) = ""
+    startsOn: date | None = None
+    endsOn: date | None = None
+    withStudents: bool = False
+
+    @model_validator(mode="after")
+    def validate_term(self):
+        if self.startsOn and self.endsOn and self.endsOn < self.startsOn:
+            raise ValueError("The semester must end after it starts.")
+        return self
+
+
+@router.post("/classes/{key}/copy", status_code=201)
+def copy_class(key: str, data: Copy, user: Teacher, db: DB):
+    """The same class for a new semester: its details, timetable, grade weights and team. No marks, attendance or work."""
+    managed_class(db, key, user)
+    new = uid()
+    db.run("INSERT INTO classes(id,name,students) VALUES(%s,%s,NULL)", new, data.name)
+    db.run("INSERT INTO class_details(class_id,subject,section,room,term,starts_on,ends_on,description,minimum) VALUES(%s,'','','',%s,%s,%s,'',75)", new, data.term, data.startsOn, data.endsOn)
+    db.run("""UPDATE class_details n JOIN class_details o ON o.class_id=%s
+        SET n.subject=o.subject,n.section=o.section,n.room=o.room,n.description=o.description,n.minimum=o.minimum WHERE n.class_id=%s""", key, new)
+    db.run("INSERT INTO timetable_slots(class_id,weekday,period,starts,ends,room) SELECT %s,weekday,period,starts,ends,room FROM timetable_slots WHERE class_id=%s", new, key)
+    db.run("INSERT INTO grade_weights(class_id,exams,assignments,attendance,missing_zero) SELECT %s,exams,assignments,attendance,missing_zero FROM grade_weights WHERE class_id=%s", new, key)
+    # The person who copies it owns it, and stays on the team.
+    db.run("INSERT INTO class_teachers(class_id,user_id) SELECT %s,user_id FROM class_teachers WHERE class_id=%s", new, key)
+    if data.withStudents:
+        db.run("INSERT INTO class_members(class_id,email) SELECT %s,email FROM class_members WHERE class_id=%s", new, key)
+    own(db, user, new)
+    return {"id": new}
 
 
 # Co-teachers

@@ -4,8 +4,8 @@ from pydantic import Field
 
 import features
 from auth import Account
-from campus import decode
 from db import DB, Model, check
+from files import decode
 
 router = APIRouter(prefix="/photos")
 LIMIT = 200_000

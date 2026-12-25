@@ -1,0 +1,58 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, integration, administration, campus, classwork, studio, institute, upgrade, migration, security, compatibility, production, email, overload, browser, screens]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test-only
+        ports: ["3306:3306"]
+        options: --health-cmd="mysqladmin ping -ptest-only" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: iris_test
+      DB_PASSWORD: test-only
+      IRIS_TEST_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements.txt }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: "*/package-lock.json" }
+      # The Node test client only accepts the newer password method over an encrypted connection.
+      - name: Add the test database user
+        run: docker exec ${{ job.services.mysql.id }} mysql -uroot -ptest-only -e "CREATE USER iris_test@'%' IDENTIFIED WITH mysql_native_password BY 'test-only'; GRANT ALL ON *.* TO iris_test@'%'"
+      - run: sh backend/setup.sh
+      - run: npm ci --prefix backend
+      - name: Build the site
+        if: contains(fromJSON('["browser", "screens", "compatibility", "unit"]'), matrix.suite)
+        run: npm ci --prefix frontend && npm run build --prefix frontend
+      - name: Find the browser
+        if: contains(fromJSON('["browser", "screens", "compatibility"]'), matrix.suite)
+        run: |
+          echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          echo "EDGE_PATH=$(command -v microsoft-edge)" >> "$GITHUB_ENV"
+      - name: Run the suite
+        shell: bash
+        run: npm ${{ matrix.suite == 'integration' && 'test' || format('run test:{0}', matrix.suite) }} --prefix backend 2>&1 | tee suite.log
+      - name: Show what failed
+        if: failure() && hashFiles('suite.log') != ''
+        shell: bash
+        run: |
+          lines=$(grep -nE "not ok|error:|Error:|expected:|actual:|test\.mjs:[0-9]+|FAIL|Expected" suite.log | cut -c1-300 | head -40)
+          lines="${lines//'%'/'%25'}"; echo "::error title=${{ matrix.suite }}::${lines//$'\n'/'%0A'}"

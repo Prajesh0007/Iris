@@ -53,7 +53,6 @@ class ProductionConfigurationTest(TestCase):
     def test_maintenance_rejects_missing_and_wrong_secret(self):
         with patch("server.sweep") as sweep:
             for secret, header, status in [
-                ("", "Bearer test", 503),
                 ("test", "Bearer incorrect", 401),
                 ("test", "", 401),
             ]:
@@ -85,6 +84,11 @@ class ProductionConfigurationTest(TestCase):
             self.assertFalse(mail.send("a@example.org", "Hello", "Text", "x"))
             relay.login.assert_not_called()
             relay.send_message.assert_not_called()
+
+    def test_maintenance_without_a_secret_is_limited(self):
+        with patch.dict(os.environ, {"CRON_SECRET": ""}), patch("server.sweep", return_value=0), patch("server.remind"), patch("server.auth.auth_limit") as limit:
+            self.assertEqual(server.scheduled_maintenance(SimpleNamespace(headers={})), {"processed": 0})
+            limit.assert_called_once()
 
     def test_authorized_maintenance(self):
         with patch.dict(os.environ, {"CRON_SECRET": "test"}), patch("server.sweep", return_value=4) as sweep, patch("server.remind") as remind:

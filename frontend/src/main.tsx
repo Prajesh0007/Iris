@@ -4,7 +4,8 @@ import "./index.css";
 import App from "./App.tsx";
 import "./board.css";
 import "./institute.css";
-import { applyLanguage } from "./language.tsx";
+import "./buttons.css";
+import { loadLanguage } from "./language.tsx";
 import { applyTheme, ErrorBoundary, storedTheme } from "./ui.tsx";
 
 applyTheme(storedTheme());
@@ -29,9 +30,9 @@ if ("serviceWorker" in navigator) {
 }
 if ("caches" in window) caches.delete("iris-v1").catch(() => {});
 
-void applyLanguage();
-createRoot(document.getElementById("root")!).render(
+// Without its word list Iris still opens, in English.
+loadLanguage().catch(() => {}).then(() => createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary><App /></ErrorBoundary>
   </StrictMode>,
-);
+));

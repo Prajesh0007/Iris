@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowLeft, Download, GraduationCap, Printer, SlidersHorizontal } from "lucide-react";
@@ -84,7 +85,7 @@ export function ReportCard({ email }: { email?: string }) {
         {terms.length > 1 && <Chips label="Semester" value={chosen} choose={choose} options={terms.map((name) => ({ value: name, name }))} />}
         <button onClick={() => print()}><Printer aria-hidden="true" />Print or save as PDF</button>
       </div>
-      <div className="person"><Avatar email={data.email} name={data.name} size={52} /><span><strong>{data.name}</strong><small>{chosen}. Report card on {new Date().toLocaleDateString(undefined, { dateStyle: "long" })}</small></span></div>
+      <div className="person"><Avatar email={data.email} name={data.name} size={52} /><span><strong>{data.name}</strong><small>{chosen}. Report card on {new Date().toLocaleDateString(locale(), { dateStyle: "long" })}</small></span></div>
       <div className="stats"><Stat label="Average final grade" value={mean(graded.map((row) => row.final!))} suffix="%" note={graded.length ? `${graded.length} ${graded.length === 1 ? "class" : "classes"} with marks` : undefined} /><Stat label="Average attendance" value={mean(attended)} suffix="%" /></div>
       {shown.map((row) => <SubjectCard key={row.id} data={row} />)}
     </div>
@@ -121,7 +122,7 @@ function Gradebook() {
       {data && !data.rows.length && <Empty Icon={GraduationCap} title="No students yet">Add students to this class to see their marks.</Empty>}
       {data && data.rows.length > 0 && <>
         <div className="stats">
-          <Stat label="Class average" value={finals.length ? Math.round(finals.reduce((sum, row) => sum + row.final!, 0) / finals.length) : null} suffix="%" note={"From " + recipe(data.weights)} />
+          <Stat label="Class average" value={finals.length ? Math.round(finals.reduce((sum, row) => sum + row.final!, 0) / finals.length) : null} suffix="%" note={"Weights: " + recipe(data.weights)} />
           <Stat label="Exams and assignments" value={data.items.length} />
           <Stat label="Waiting for marks" value={data.rows.reduce((sum, row) => sum + Object.values<Cell>(row.cells).filter((cell) => cell.state === "waiting").length, 0)} />
         </div>

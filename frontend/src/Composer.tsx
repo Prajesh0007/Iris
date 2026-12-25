@@ -12,7 +12,7 @@ import type { CodeTest, Language } from "./run";
 import { PaperView, isAutomatic, letter } from "./PaperView";
 import { shrink } from "./photos";
 import { hasFormula, Rich } from "./Rich";
-import { Section, Switch } from "./ui";
+import { Hold, Section, Switch } from "./ui";
 
 export function Audience({ value = "" }: { value?: string }) {
   const { data, error } = useData("classes");
@@ -480,7 +480,7 @@ export function Composer({ kind, close, id, initial, first }: {
                 <button type="button" className="icon-button" aria-label="Duplicate question" title="Duplicate" disabled={questions.length >= 50} onClick={() => add(q, i)}><Copy aria-hidden="true" /></button>
                 <button type="button" className="icon-button" aria-label="Move question up" title="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp aria-hidden="true" /></button>
                 <button type="button" className="icon-button" aria-label="Move question down" title="Move down" disabled={i === questions.length - 1} onClick={() => move(i, 1)}><ArrowDown aria-hidden="true" /></button>
-                <button type="button" className="icon-button" aria-label="Remove question" title="Remove" disabled={questions.length === 1} onClick={() => set(questions.filter((item) => item.id !== q.id))}><Trash2 aria-hidden="true" /></button>
+                <Hold className="icon-button" aria-label="Remove question" disabled={questions.length === 1} ask="Remove this question from the paper?" act={() => set(questions.filter((item) => item.id !== q.id))}><Trash2 aria-hidden="true" /></Hold>
               </div>
             </div>
             <div className="split thirds">

@@ -68,7 +68,11 @@
 .tile { display: flex; align-items: flex-start; justify-content: space-between; height: 100%; }
 .widget-body:has(> .tile) { padding: 14px 14px 12px 18px; overflow: hidden; }
 .tile .stat { padding: 0; background: none; gap: 0; min-width: 0; }
-.tile .stat strong { font-size: 32px; }
+.tile .stat strong { font-size: 32px; white-space: nowrap; }
+.tile .stat:is(:lang(ta), :lang(te)) > span { font-size: 13px; overflow-wrap: normal; }
+/* Their longer words need the room of the picture, and of a smaller headline. */
+.tile > i:is(:lang(ta), :lang(te)) { display: none; }
+.board .welcome :is(h2, h3, strong):is(:lang(hi), :lang(ta), :lang(te)) { font-size: 22px; }
 .tile > i { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-wash); color: var(--accent-ink); }
 .tile > i svg { width: 17px; height: 17px; }
 .attention { display: grid; gap: 8px; }

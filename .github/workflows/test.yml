@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, integration, administration, campus, classwork, studio, institute, upgrade, migration, security, compatibility, production, email, overload, browser, screens]
+        suite: [unit, integration, administration, campus, classwork, studio, institute, upgrade, migration, security, compatibility, production, email, overload, browser, screens, translations]
     services:
       mysql:
         image: mysql:8.0
@@ -40,7 +40,7 @@ jobs:
       - run: sh backend/setup.sh
       - run: npm ci --prefix backend
       - name: Build the site
-        if: contains(fromJSON('["browser", "screens", "compatibility", "unit"]'), matrix.suite)
+        if: contains(fromJSON('["browser", "screens", "compatibility", "unit", "translations"]'), matrix.suite)
         run: npm ci --prefix frontend && npm run build --prefix frontend
       - name: Find the browser
         if: contains(fromJSON('["browser", "screens", "compatibility"]'), matrix.suite)

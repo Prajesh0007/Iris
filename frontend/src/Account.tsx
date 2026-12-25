@@ -86,7 +86,7 @@ export default function Account({ user }: { user: User }) {
         <fieldset className="segmented">
           <legend>Appearance</legend>
           {themes.map(([value, name, Icon]) => (
-            <label key={value}><input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)} /><Icon aria-hidden="true" />{name}</label>
+            <label key={value}><input type="radio" name="theme" value={value} checked={theme === value} onChange={(event) => setTheme(value, event.currentTarget)} /><Icon aria-hidden="true" />{name}</label>
           ))}
         </fieldset>
         <LanguagePicker />

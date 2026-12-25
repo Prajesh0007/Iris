@@ -1,12 +1,13 @@
+import { locale } from "./language";
 import { useState } from "react";
 import { CalendarOff, ImagePlus, Trash2 } from "lucide-react";
 import { api, useData, because } from "./api";
 import { Avatar, shrink } from "./photos";
-import { Chips, Empty, Loading } from "./ui";
+import { Chips, Empty, Hold, Loading } from "./ui";
 
 type Request = { id: string; name: string; email: string; startsOn: string; endsOn: string; reason: string; hasImage: boolean; state: "pending" | "approved" | "declined"; decidedBy: string; note: string };
 const states = { pending: "Waiting", approved: "Approved", declined: "Not approved" };
-const day = (value: string) => new Date(value + "T00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const day = (value: string) => new Date(value + "T00:00").toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const dates = (r: Request) => (r.startsOn === r.endsOn ? day(r.startsOn) : `${day(r.startsOn)} to ${day(r.endsOn)}`);
 
 function Letter({ request }: { request: Request }) {
@@ -61,10 +62,9 @@ export function MyLeave() {
         <li key={r.id}>
           <span><strong>{dates(r)}</strong><small>{r.reason}{r.decidedBy && `. ${r.decidedBy}${r.note ? ": " + r.note : ""}`}</small></span>
           <span className={"pill" + (r.state === "approved" ? " good" : r.state === "declined" ? " danger" : "")}>{states[r.state]}</span>
-          {r.state === "pending" && <button className="icon-button" aria-label={"Cancel request for " + dates(r)} onClick={async () => {
-            if (!confirm("Cancel this request?")) return;
+          {r.state === "pending" && <Hold className="icon-button" aria-label={"Cancel request for " + dates(r)} hint="Hold to cancel" ask="Cancel this request?" act={async () => {
             try { fail(""); await api("leave/" + r.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
-          }}><Trash2 aria-hidden="true" /></button>}
+          }}><Trash2 aria-hidden="true" /></Hold>}
         </li>
       ))}</ul>}
     </section>

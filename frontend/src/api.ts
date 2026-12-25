@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useEffect, useState } from "react";
 export type User = { id: string; name: string; email: string; role: "student" | "teacher" | "admin" | "parent" };
 export class ApiError extends Error {
@@ -123,7 +124,7 @@ export async function download(path: string) {
 }
 export const percent = (score: number, maximum: number) => Math.round((score * 100) / maximum);
 export const when = (value: string) =>
-  new Date(value).toLocaleString(undefined, {
+  new Date(value).toLocaleString(locale(), {
     dateStyle: "medium",
     timeStyle: "short",
   });

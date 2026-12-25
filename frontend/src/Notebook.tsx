@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, Download, Layers, NotebookPen, Pin, Plus, RotateCcw, Search, Shuffle, Trash2 } from "lucide-react";
 import { api, useData, when, because } from "./api";
 import TiltedCard from "./vendor/react-bits/TiltedCard";
-import { Chips, Empty, Loading, Modal, Stat, Switch, Tilt } from "./ui";
+import { Chips, Empty, Hold, Loading, Modal, Stat, Switch, Tilt } from "./ui";
 
 const colors = { plain: "Plain", mist: "Light grey", stone: "Grey", iris: "Light blue", sky: "Blue" } as const;
 type Note = { id: string; title: string; body: string; color: keyof typeof colors; pinned: boolean; updatedAt: string; subject: string; known: number; missed: number; lastKnown: boolean | null };
@@ -162,10 +162,9 @@ export default function Notebook() {
               <small>{note.known + note.missed > 0 ? `Knew it ${note.known} of ${note.known + note.missed} times. ` : ""}Edited {when(note.updatedAt)}</small>
               <div className="row">
                 <button aria-label={"Open " + note.title} onClick={() => edit(note)}>Open</button>
-                <button className="icon-button" aria-label={"Delete " + note.title} onClick={async () => {
-                  if (!confirm("Delete this note? This can’t be undone.")) return;
+                <Hold className="icon-button" aria-label={"Delete " + note.title} ask="Delete this note? This can’t be undone." act={async () => {
                   try { fail(""); await api("notebook/" + note.id, {}, "DELETE"); reload(); } catch (problem) { fail(because(problem)); }
-                }}><Trash2 aria-hidden="true" /></button>
+                }}><Trash2 aria-hidden="true" /></Hold>
               </div>
             </Tilt>
           ))}

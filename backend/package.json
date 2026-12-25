@@ -25,6 +25,7 @@
     "test:studio": "node --test campus-studio.test.mjs",
     "test:classwork": "node --test campus-classwork.test.mjs",
     "test:institute": "node --test institute.test.mjs",
+    "test:translations": "node --test translations.test.mjs",
     "test:screens": "node --test institute-browser.test.mjs"
   },
   "devDependencies": {

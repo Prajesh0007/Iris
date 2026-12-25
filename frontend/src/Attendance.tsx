@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useEffect, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { Download, Flame, GraduationCap, Plus, QrCode } from "lucide-react";
@@ -30,7 +31,7 @@ function tally(entries: Entry[]) {
   for (const entry of entries) sum[entry.status.toLowerCase() as keyof Counts]++;
   return sum;
 }
-const day = (value: string, weekday: "short" | "long" = "short") => new Date(value + "T00:00").toLocaleDateString(undefined, { weekday, day: "numeric", month: weekday === "long" ? "long" : "short", year: "numeric" });
+const day = (value: string, weekday: "short" | "long" = "short") => new Date(value + "T00:00").toLocaleDateString(locale(), { weekday, day: "numeric", month: weekday === "long" ? "long" : "short", year: "numeric" });
 const iso = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const today = () => iso(new Date());
 
@@ -82,7 +83,7 @@ export function HeatCalendar({ days, from, to, selected, select, label }: {
         const lead = (month.getDay() + 6) % 7, length = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
         return (
           <div className="heat-month" key={month.getTime()}>
-            <strong>{month.toLocaleDateString(undefined, { month: "short", year: "numeric" })}</strong>
+            <strong>{month.toLocaleDateString(locale(), { month: "short", year: "numeric" })}</strong>
             <div>
               {Array.from({ length: lead }, (_, n) => <span key={"gap" + n} />)}
               {Array.from({ length }, (_, n) => {

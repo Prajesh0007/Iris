@@ -4,7 +4,7 @@ import { api, because, useData, when } from "./api";
 import { Avatar } from "./photos";
 import { Qr } from "./Qr";
 import type { Row } from "./records";
-import { Loading, Modal } from "./ui";
+import { Hold, Loading, Modal } from "./ui";
 
 /** Shows a code that changes every few seconds, for students to scan with their phone camera. */
 export function CheckInScreen({ classId, name, date, period, close }: { classId: string; name: string; date: string; period: number; close: (emails: string[]) => void }) {
@@ -116,7 +116,7 @@ export function Polls({ teacher }: { teacher: boolean }) {
           <article className="poll" key={poll.id}>
             <div className="row"><div><strong>{poll.question}</strong><small>{poll.className}, {when(poll.createdAt)}</small></div>
               {poll.closed ? <span className="pill">Closed</span> : teacher && <button onClick={() => void run(() => api(`polls/${poll.id}/close`, {}))}>Close poll</button>}
-              {teacher && <button className="icon-button" aria-label={"Delete poll: " + poll.question} onClick={() => { if (confirm("Delete this poll and its answers?")) void run(() => api("polls/" + poll.id, {}, "DELETE")); }}><Trash2 aria-hidden="true" /></button>}
+              {teacher && <Hold className="icon-button" aria-label={"Delete poll: " + poll.question} ask="Delete this poll and its answers?" act={() => run(() => api("polls/" + poll.id, {}, "DELETE"))}><Trash2 aria-hidden="true" /></Hold>}
             </div>
             {!teacher && !poll.closed ? <div className="tools" role="group" aria-label={poll.question}>{poll.choices.map((choice, n) => <button key={n} aria-pressed={poll.mine === n} onClick={() => void run(() => api(`polls/${poll.id}/vote`, { choice: n }))}>{choice}</button>)}</div> : null}
             {poll.votes && <ul className="poll-bars">{poll.choices.map((choice, n) => { const share = total ? Math.round((poll.votes![n] * 100) / total) : 0; return <li key={n}><span>{choice}{poll.mine === n && <small>Your answer</small>}</span><i aria-hidden="true"><b style={{ width: share + "%" }} /></i><strong>{poll.votes![n]}, {share}%</strong></li>; })}</ul>}

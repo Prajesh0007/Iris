@@ -322,7 +322,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
       );
       await student.see("Saved");
     }
-    await student.click("Submit " + kind);
+    await student.page.getByRole("button", { name: "Submit " + kind, exact: true }).click({ delay: 1700 });
     await student.see(exam ? "12 / 15" : "Pending review");
     await student.fit();
     if (!exam) {
@@ -371,7 +371,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
     await look(hidden);
     assert.equal((await report).postDataJSON().returned, returned);
   }
-  await student.click("Submit exam");
+  await student.page.getByRole("button", { name: "Submit exam", exact: true }).click({ delay: 1700 });
   await click("Results");
   await page.locator(".record", { hasText: "Practical" }).click();
   await click("Run all 2 tests");
@@ -517,7 +517,7 @@ test("Student and teacher workflows in Chromium", async (t) => {
   await student.click("Next");
   await student.page.getByLabel("Your response").fill("Two pairs");
   await student.see("Saved");
-  await student.click("Submit exam");
+  await student.page.getByRole("button", { name: "Submit exam", exact: true }).click({ delay: 1700 });
   await teacher.open("Results");
   await page.locator(".record", { hasText: "Essay" }).click();
   await page.getByLabel("Method, out of 5").fill("4");

@@ -7,7 +7,7 @@ import { useFeatures } from "./features";
 import { shrink } from "./photos";
 import { attachment, audience, isPicture, Records, sharedWith, size, useLimit } from "./records";
 import type { Row } from "./records";
-import { Chips, Section, Tilt } from "./ui";
+import { Chips, Hold, Section, Tilt } from "./ui";
 
 const kindOf = (row: Row) => (row.url ? "link" : isPicture(row.filename) ? "picture" : "document");
 const icons = { link: Link2, picture: Image, document: FileText };
@@ -97,7 +97,7 @@ export default function Library({ teacher }: { teacher: boolean }) {
                       <div className="row">
                         {row.url ? <a className="button" href={row.url} target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden="true" />{host(row.url)}</a>
                           : <a className="button" href={"/api/notes/" + row.id + "/download"} download><Download aria-hidden="true" />{row.filename}</a>}
-                        {teacher && !row.locked && <button className="icon-button" aria-label={"Delete " + row.title} onClick={() => remove(row, "Delete this resource for everyone?")}><Trash2 aria-hidden="true" /></button>}
+                        {teacher && !row.locked && <Hold className="icon-button" aria-label={"Delete " + row.title} ask="Delete this resource for everyone?" act={() => remove(row)}><Trash2 aria-hidden="true" /></Hold>}
                       </div>
                       <Discussion topic="note" id={row.id} count={row.messages} />
                     </Tilt>

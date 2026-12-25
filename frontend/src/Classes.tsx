@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useState } from "react";
 import { CalendarRange, CopyPlus, DoorOpen, Pencil, Share2, Trash2, Users } from "lucide-react";
 import { useData } from "./api";
@@ -8,9 +9,9 @@ import { useFeatures } from "./features";
 import { Avatar } from "./photos";
 import { Records } from "./records";
 import type { Row } from "./records";
-import { Section, Tilt } from "./ui";
+import { Hold, Section, Tilt } from "./ui";
 
-const day = (value: string) => new Date(value + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (value: string) => new Date(value + "T00:00").toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 const emails = (value: string) => [...new Set(value.split(/[,;\s]+/).filter(Boolean).map((email) => email.toLowerCase()))];
 
 function ClassForm({ row }: { row?: Row }) {
@@ -108,7 +109,7 @@ export default function Classes({ teacher }: { teacher: boolean }) {
                     <button aria-label={"Edit " + row.name} onClick={() => edit(row)}><Pencil aria-hidden="true" />Edit class</button>
                     {upgraded && <button aria-label={"Share " + row.name} onClick={() => share(row)}><Share2 aria-hidden="true" />Share</button>}
                     {upgraded && <button aria-label={"Copy " + row.name + " to a new semester"} onClick={() => copy(row)}><CopyPlus aria-hidden="true" />New semester</button>}
-                    <button className="icon-button" aria-label={"Delete " + row.name} onClick={() => remove(row, "Delete this class? A class with attendance or shared work is kept.")}><Trash2 aria-hidden="true" /></button>
+                    <Hold className="icon-button" aria-label={"Delete " + row.name} ask="Delete this class? A class with attendance or shared work is kept." act={() => remove(row)}><Trash2 aria-hidden="true" /></Hold>
                   </div>}
                 </>}
                 <Discussion topic="class" id={row.id} count={row.messages} />

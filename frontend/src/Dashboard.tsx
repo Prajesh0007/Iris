@@ -1,3 +1,4 @@
+import { locale } from "./language";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { AlertTriangle, ArrowRight, CalendarDays, CalendarOff, Check, ClipboardList, Eye, FileText, GraduationCap, LayoutGrid, ListChecks, PenLine, Plus, RotateCcw, Users, Video } from "lucide-react";
@@ -34,7 +35,7 @@ const starting: Record<"teacher" | "student", Cell[]> = {
   ],
 };
 const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
-const clock = (at: Date) => at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const clock = (at: Date) => at.toLocaleTimeString(locale(), { hour: "numeric", minute: "2-digit" });
 
 function greeting() {
   const hour = new Date().getHours();
@@ -52,7 +53,7 @@ function Today({ items, now, go }: { items: Moment[]; now: number; go: (page: Pa
   return (
     <section className="today" aria-label="Today">
       <strong>Today</strong>
-      <span className="today-date"><CalendarDays aria-hidden="true" />{new Date(now).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</span>
+      <span className="today-date"><CalendarDays aria-hidden="true" />{new Date(now).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" })}</span>
       {!items.length ? <p>Nothing scheduled.</p> : (
         <ul tabIndex={0} aria-label="Schedule for today">{items.map((item) => (
           <li key={item.key} className={item.end <= now ? "is-over" : item.at <= now ? "is-now" : ""}>
@@ -130,7 +131,7 @@ export default function Dashboard({ user, go }: { user: User; go: (page: Page) =
     headline = open.length === 1 ? `${open[0].title} is open.` : open.length + " assessments are open.";
     action = { text: "Browse exams", page: open.every((e) => e.kind === "interview") ? "Interviews" : "Exams" };
   } else if (!teacher && agenda.length) {
-    headline = `${agenda[0].title} is in ${until(agenda[0].at, now)}.`;
+    headline = `Coming up in ${until(agenda[0].at, now)}: ${agenda[0].title}`;
     action = { text: agenda[0].page === "Calendar" ? "Open the calendar" : agenda[0].page === "Interviews" ? "See interviews" : "See assignments", page: agenda[0].page };
   }
   const recent = scores.slice(0, 5).reverse();

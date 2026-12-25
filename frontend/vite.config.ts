@@ -40,7 +40,8 @@ function runner(): Plugin {
 export default defineConfig(() => {
   return {
     root: __dirname,
-    plugins: [react(), runner()],
+    // Every element goes through src/jsx, which puts Iris's texts in the chosen language.
+    plugins: [react({ jsxImportSource: "iris-jsx" }), runner()],
     build: {
       outDir: path.resolve(__dirname, "dist"),
       emptyOutDir: true,
@@ -51,6 +52,7 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "."),
+        "iris-jsx": path.resolve(__dirname, "src/jsx"),
       },
     },
     server: {

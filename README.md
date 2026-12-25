@@ -106,7 +106,9 @@ These tools use tables that are added separately. See "Turning on the campus too
 
 **Parents** are invited by an administrator, from the student's row under Accounts. They read that student's results, attendance and assignments and change nothing. They see held results only after release.
 
-**Languages** are Hindi, Tamil and Telugu, in `frontend/src/locales`. Whole texts are looked up as they reach the page, so a text with a number or name inside stays English until it is moved into the lists. Have a speaker check them.
+**Languages** are Hindi, Tamil and Telugu, in `frontend/src/locales`. In a list, `{}` stands for a number or name and `(s)` for a plural ending. `npm run test:translations --prefix backend` lists every text that still needs a translation. Emails, alerts shown while Iris is closed, spreadsheet headings and what people write are not translated. Have a speaker check the wording.
+
+**Deleting and submitting** need the button held down until it fills, so a slip does nothing. Space and Enter work too, and screen readers get a question instead.
 
 ### Code questions and the compiler
 

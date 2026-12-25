@@ -3,7 +3,7 @@ import { Download, Plus, Search, Trash2 } from "lucide-react";
 import { api, useData, because } from "./api";
 import { readQuestions, template } from "./importQuestions";
 import type { Imported } from "./importQuestions";
-import { Empty, Loading, Modal } from "./ui";
+import { Empty, Hold, Loading, Modal } from "./ui";
 
 export type GuidePart = { name: string; points: number; earned?: number };
 type Saved = { id: string; subject: string; type: string; questionText: string; points: number; category: string; difficulty: string; hasImage?: boolean };
@@ -62,10 +62,9 @@ export function BankPicker({ room, add, close }: { room: number; add: (questions
               <input type="checkbox" checked={chosen.includes(q.id)} disabled={!chosen.includes(q.id) && chosen.length >= room} onChange={(e) => choose(e.target.checked ? [...chosen, q.id] : chosen.filter((id) => id !== q.id))} />
               <span><strong>{q.questionText}</strong><small>{[q.subject, q.category, kinds[q.type], levels[q.difficulty], q.points + (q.points === 1 ? " point" : " points")].filter(Boolean).join(", ")}</small></span>
             </label>
-            <button type="button" className="icon-button" aria-label={"Delete from bank: " + q.questionText.slice(0, 60)} onClick={async () => {
-              if (!confirm("Delete this question from your bank? Papers that already use it don’t change.")) return;
+            <Hold className="icon-button" aria-label={"Delete from bank: " + q.questionText.slice(0, 60)} ask="Delete this question from your bank? Papers that already use it don’t change." act={async () => {
               try { fail(""); await api("question-bank/" + q.id, {}, "DELETE"); choose(chosen.filter((id) => id !== q.id)); reload(); } catch (problem) { fail(because(problem)); }
-            }}><Trash2 aria-hidden="true" /></button>
+            }}><Trash2 aria-hidden="true" /></Hold>
           </li>
         ))}</ul>
         {found.length > 100 && <small>Showing the newest 100 of {found.length}. Search to narrow them down.</small>}

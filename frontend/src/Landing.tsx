@@ -1,3 +1,4 @@
+import { t } from "./language";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUpRight, BookOpen, Clock3, MessageSquareText } from "lucide-react";
 import BlurText from "./vendor/react-bits/BlurText";
@@ -8,7 +9,7 @@ export function LandingHero({ brand }: { brand: React.ReactNode }) {
     <section className="cover">
       {brand}
       <div className="hero-copy">
-        <div role="heading" aria-level={1} className="hero-title"><BlurText text="See how learning is going." effect="focus" animateBy="words" delay={90} trigger="load" /></div>
+        <div role="heading" aria-level={1} className="hero-title"><BlurText text={t("See how learning is going.")} effect="focus" animateBy="words" delay={90} trigger="load" /></div>
         <p>Exams, coursework, attendance and feedback for your school, in one place.</p>
         <a href="#workspace-guide" className="guide-link">See how it works <ArrowDown aria-hidden="true" /></a>
       </div>

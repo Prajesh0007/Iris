@@ -29,10 +29,10 @@ jobs:
       DB_PASSWORD: test-only
       IRIS_TEST_BUILD: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "3.13", cache: pip, cache-dependency-path: backend/requirements.txt }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with: { node-version: 24, cache: npm, cache-dependency-path: "*/package-lock.json" }
       - run: sh backend/setup.sh
       - run: npm ci --prefix backend
@@ -42,4 +42,12 @@ jobs:
       - name: Find the browser
         if: matrix.suite == 'browser' || matrix.suite == 'screens'
         run: echo "CHROMIUM_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
-      - run: npm ${{ matrix.suite == 'integration' && 'test' || format('run test:{0}', matrix.suite) }} --prefix backend
+      - name: Run the suite
+        shell: bash
+        run: npm ${{ matrix.suite == 'integration' && 'test' || format('run test:{0}', matrix.suite) }} --prefix backend 2>&1 | tee suite.log
+      - name: Show what failed
+        if: failure() && hashFiles('suite.log') != ''
+        shell: bash
+        run: |
+          lines=$(grep -nE "not ok|error:|Error:|expected:|actual:|test\.mjs:[0-9]+|FAIL|Expected" suite.log | cut -c1-300 | head -40)
+          lines="${lines//'%'/'%25'}"; echo "::error title=${{ matrix.suite }}::${lines//$'\n'/'%0A'}"
